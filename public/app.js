@@ -5,7 +5,7 @@
 const $app = document.getElementById('app');
 const $tip = document.getElementById('tip');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const api = (p) => fetch(p).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+const api = (p) => fetch(p, { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
 const ok = (n) => n !== null && n !== undefined && Number.isFinite(+n);
 const fmt = (n, d = 2) => (ok(n) ? (+n).toLocaleString('en-IN', { maximumFractionDigits: d }) : '–');
 const inr = (n, d = 0) => (ok(n) ? '₹' + fmt(n, d) : '–');
@@ -200,7 +200,7 @@ function lineChart(points, { h = 220, unit = (v) => fmt(v), sub = () => '' } = {
 const NEWS_ICON = { gmp: '₹', subscription: '▤', new_ipo: '★', price_band: '⌗', dates: '◷', status: '●', filing: '⎙', document: '✓' };
 function newsItem(n, fresh = false) {
   const href = n.slug ? `#/ipo/${encodeURIComponent(n.slug)}` : n.url || (n.type === 'document' || n.type === 'filing' ? '#/pipeline' : '');
-  return `<div class="news${fresh ? ' fresh' : ''}${n.slug && S.watch.has(n.slug) ? ' watched' : ''}" data-href="${esc(href)}" tabindex="0">
+  return `<div data-id="${esc(n.id)}" class="news${fresh ? ' fresh' : ''}${n.slug && S.watch.has(n.slug) ? ' watched' : ''}" data-href="${esc(href)}" tabindex="0">
     <span class="ni ${esc(n.type)} ${esc(n.tone || '')}">${n.type === 'gmp' ? (n.tone === 'down' ? '▼' : '▲') : NEWS_ICON[n.type] || '•'}</span>
     <div class="tx"><div class="tt">${esc(n.title)}</div>${n.detail ? `<div class="dt">${esc(n.detail)}</div>` : ''}</div>
     <span class="tm" title="${esc(new Date(n.t).toLocaleString('en-IN'))}">${esc(ago(n.t))}</span></div>`;
@@ -233,11 +233,10 @@ function toast(n) {
 function renderSync() {
   const st = S.status || {};
   const busy = Object.values(st).some((s) => s && s.running);
+  const tip = S.mode === 'push' ? 'Connected: updates appear the moment they happen' : 'Auto-updating: checks for new data every minute';
   document.getElementById('sync').innerHTML = `
-    <span class="live ${!S.live ? 'off' : busy ? 'busy' : ''}" title="${S.live ? 'Connected: updates arrive instantly' : 'Reconnecting…'}"><i></i>${!S.live ? 'OFFLINE' : busy ? 'UPDATING' : 'LIVE'}</span>
-    <span class="muted" title="Market data refreshes every 5 min during bidding hours">Updated ${esc(ago(st.market?.finishedAt))}</span>
-    <button class="btn" id="refresh" ${busy ? 'disabled' : ''}>↻ Refresh</button>`;
-  document.getElementById('refresh').onclick = async (e) => { e.target.disabled = true; await fetch('/api/refresh', { method: 'POST' }); };
+    <span class="live ${!S.live ? 'off' : busy ? 'busy' : ''}" title="${tip}"><i></i>${!S.live ? 'RECONNECTING' : busy ? 'UPDATING' : 'LIVE'}</span>
+    <span class="muted" title="Data refreshes itself; no need to reload">Updated ${esc(ago(st.market?.finishedAt))}</span>`;
 }
 function setBadge() { const b = document.getElementById('newsBadge'); b.hidden = !S.unread; b.textContent = S.unread > 99 ? '99+' : S.unread; }
 
@@ -384,7 +383,7 @@ async function dashboardView(my) {
     <div class="layout">
       <div>
         <div class="controls" id="controls">
-          <div class="search"><input id="q" type="search" placeholder="Filter by company or sector…" value="${esc(S.q)}" aria-label="Search IPOs"><kbd>/</kbd></div>
+          <div class="search"><input id="q" type="search" placeholder="Filter these cards…" value="${esc(S.q)}" aria-label="Filter IPO cards"></div>
           <select class="sel" id="sector" aria-label="Sector"></select>
           <select class="sel" id="sort" aria-label="Sort">${Object.entries(SORTS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('')}</select>
           <div class="seg" role="group" aria-label="View"><button data-v="cards">▦ Cards</button><button data-v="table">☰ Table</button></div>
@@ -713,6 +712,7 @@ async function pipelineView(my) {
     <div class="controls section"><div class="search"><input id="pq" type="search" placeholder="Search company…" aria-label="Search filings"></div></div>
     <div class="card tablewrap">${filings.length ? `<table><thead><tr><th>Filed</th><th>Company</th><th>Document</th><th class="r">Latest revenue</th><th class="r">Rev. CAGR</th><th class="r">PAT CAGR</th><th class="r">PAT margin</th><th>Largest shareholders</th></tr></thead><tbody id="prow">${rows()}</tbody></table>` : '<div class="empty">No filings loaded yet.</div>'}</div>`;
   const pq = document.getElementById('pq');
+  if (pq && S.pq) { pq.value = S.pq; q = S.pq.toLowerCase(); document.getElementById('prow').innerHTML = rows(); S.pq = ''; }
   if (pq) pq.oninput = debounce(() => { q = pq.value.toLowerCase(); document.getElementById('prow').innerHTML = rows(); }, 120);
 }
 
@@ -786,50 +786,96 @@ async function compareView(my) {
 }
 
 // ======================================================================
-// Command palette (Ctrl/⌘+K) and keyboard shortcuts
+// Keyboard shortcuts
+// ======================================================================
+// ======================================================================
+// Global search (header): IPOs, sectors, SEBI filings and pages, with instant results
 // ======================================================================
 const PAGES = [['Dashboard', '#/', '⌂'], ['News', '#/news', '✦'], ['DRHP pipeline', '#/pipeline', '⎙'], ['Compare', '#/compare', '⇄'], ['How it works', '#/method', '?']];
-function closeOverlay() { document.getElementById('overlay').innerHTML = ''; }
-async function openPalette() {
-  if (!S.ipos.length) { try { S.ipos = (await api('/api/ipos')).ipos; } catch {} }
-  const ov = document.getElementById('overlay');
-  ov.innerHTML = `<div class="overlay" id="ovbg"><div class="palette" role="dialog" aria-label="Search"><input id="pq2" placeholder="Search IPOs, sectors, pages…" autocomplete="off"><div class="res" id="pres"></div>
-    <div class="hint"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div></div></div>`;
-  const inp = document.getElementById('pq2'), res = document.getElementById('pres');
-  let sel = 0, opts = [];
-  const draw = () => {
-    const q = inp.value.trim().toLowerCase();
-    const ip = S.ipos.filter((i) => !q || `${i.name} ${i.sector || ''} ${i.phase}`.toLowerCase().includes(q)).slice(0, 8);
-    const pg = PAGES.filter(([l]) => !q || l.toLowerCase().includes(q));
-    opts = [...ip.map((i) => ({ href: '#/ipo/' + i.slug, html: `${logo(i)}<div><b>${esc(i.name)}</b><div class="small muted">${esc(i.sector || '')} · ${esc(i.phase)}</div></div><span class="k ${tone(i.gmpPercent)}">GMP ${pct(i.gmpPercent)}</span>` })),
-      ...pg.map(([l, h, ic]) => ({ href: h, html: `<span class="ic2">${ic}</span><b>${esc(l)}</b><span class="k">page</span>` }))];
-    sel = Math.min(sel, Math.max(0, opts.length - 1));
-    res.innerHTML = (ip.length ? '<div class="grp">IPOs</div>' : '') + opts.map((o, k) => (k === ip.length && pg.length ? '<div class="grp">Pages</div>' : '') + `<div class="opt ${k === sel ? 'sel' : ''}" data-k="${k}">${o.html}</div>`).join('') || '<div class="empty small">No matches</div>';
-    res.querySelectorAll('.opt').forEach((o) => { o.onclick = () => go(+o.dataset.k); o.onmousemove = () => { if (sel !== +o.dataset.k) { sel = +o.dataset.k; draw(); } }; });
-  };
-  const go = (k) => { const o = opts[k]; if (!o) return; closeOverlay(); location.hash = o.href; };
-  inp.oninput = () => { sel = 0; draw(); };
-  inp.onkeydown = (e) => {
-    if (e.key === 'ArrowDown') { sel = Math.min(opts.length - 1, sel + 1); draw(); e.preventDefault(); res.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
-    else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); res.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
-    else if (e.key === 'Enter') go(sel);
-  };
-  document.getElementById('ovbg').onclick = (e) => { if (e.target.id === 'ovbg') closeOverlay(); };
-  draw(); inp.focus();
+const gq = document.getElementById('gq'), gres = document.getElementById('gres'), gclr = document.getElementById('gclr');
+let gSel = 0, gOpts = [], gFilings = null;
+const norm = (x) => String(x || '').toLowerCase().replace(/\b(limited|ltd|private|pvt|ipo|india)\b/g, ' ').replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function matchScore(text, q) {
+  const t = norm(text); if (!q) return 0;
+  if (t.startsWith(q)) return 3;
+  if (t.split(' ').some((w) => w.startsWith(q))) return 2;
+  if (t.includes(q)) return 1;
+  // every query word matches the start of some word ("car ind" → Carlsberg India)
+  const qs = q.split(' '), ws = t.split(' ');
+  return qs.every((x) => ws.some((w) => w.startsWith(x))) ? 1.5 : 0;
 }
+function hl(text, raw) {
+  const q = raw.trim(); if (!q) return esc(text);
+  const parts = q.split(/\s+/).filter(Boolean).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return esc(text).replace(new RegExp(`(${parts.map((p) => esc(p)).join('|')})`, 'ig'), '<mark>$1</mark>');
+}
+const recent = () => JSON.parse(localStorage.getItem('recent') || '[]');
+function remember(slug) { localStorage.setItem('recent', JSON.stringify([slug, ...recent().filter((x) => x !== slug)].slice(0, 5))); }
+async function ensureSearchData() {
+  if (!S.ipos.length) { try { S.ipos = (await api('/api/ipos')).ipos; } catch {} }
+  if (!gFilings) { gFilings = []; try { gFilings = (await api('/api/pipeline')).filings; } catch {} }
+}
+function ipoOpt(i, raw) {
+  return { go: () => { remember(i.slug); location.hash = '#/ipo/' + i.slug; },
+    html: `${logo(i)}<div class="gt"><b>${hl(i.name, raw)}</b><span>${hl(i.sector || 'Mainboard', raw)} · ${esc(i.phase)}</span></div><span class="gk ${i.gmpPercent ? tone(i.gmpPercent) : ''}">${ok(i.gmpPercent) ? 'GMP ' + pct(i.gmpPercent) : ''}</span>` };
+}
+function drawSearch() {
+  const raw = gq.value, q = norm(raw);
+  gclr.hidden = !raw;
+  const groups = [];
+  if (!q) {
+    const rec = recent().map((s) => S.ipos.find((i) => i.slug === s)).filter(Boolean);
+    if (rec.length) groups.push(['Recent', rec.map((i) => ipoOpt(i, ''))]);
+    const open = S.ipos.filter((i) => i.phase === 'open' && !rec.includes(i)).sort((a, b) => (b.gmpPercent ?? -1e9) - (a.gmpPercent ?? -1e9)).slice(0, 5);
+    if (open.length) groups.push(['Open now', open.map((i) => ipoOpt(i, ''))]);
+  } else {
+    const ipos = S.ipos.map((i) => [i, Math.max(matchScore(i.name, q) * 2, matchScore(i.sector, q))]).filter(([, sc]) => sc > 0)
+      .sort((a, b) => b[1] - a[1] || (a[0].phase === 'listed') - (b[0].phase === 'listed')).slice(0, 6).map(([i]) => ipoOpt(i, raw));
+    if (ipos.length) groups.push(['IPOs', ipos]);
+    const secs = [...new Set(S.ipos.map((i) => i.sector).filter(Boolean))].filter((x) => matchScore(x, q) > 0).slice(0, 3)
+      .map((sec) => ({ go: () => { S.sector = sec; S.filter = 'all'; location.hash = '#/'; route(); }, html: `<span class="gico">◎</span><div class="gt"><b>${hl(sec, raw)}</b><span>${S.ipos.filter((i) => i.sector === sec).length} IPO(s) · show on dashboard</span></div>` }));
+    if (secs.length) groups.push(['Sectors', secs]);
+    const fil = (gFilings || []).filter((f) => matchScore(f.company, q) > 0 && !S.ipos.some((i) => norm(i.name) === norm(f.company))).slice(0, 4)
+      .map((f) => ({ go: () => { S.pq = f.company; location.hash = '#/pipeline'; }, html: `<span class="gico">⎙</span><div class="gt"><b>${hl(f.company, raw)}</b><span>${esc(f.docType || 'filing')} · filed ${esc(d8(f.date))}</span></div><span class="gk">${f.growth?.revenueCagr != null ? 'rev ' + pct(f.growth.revenueCagr) : ''}</span>` }));
+    if (fil.length) groups.push(['SEBI filings', fil]);
+    const pg = PAGES.filter(([l]) => matchScore(l, q) > 0).map(([l, h, ic]) => ({ go: () => (location.hash = h), html: `<span class="gico">${ic}</span><div class="gt"><b>${hl(l, raw)}</b><span>page</span></div>` }));
+    if (pg.length) groups.push(['Pages', pg]);
+  }
+  gOpts = groups.flatMap(([, o]) => o);
+  gSel = Math.min(gSel, Math.max(0, gOpts.length - 1));
+  let k = 0;
+  gres.innerHTML = groups.length ? groups.map(([g, opts]) => `<div class="ggrp">${g}</div>` + opts.map((o) => `<div class="gopt ${k === gSel ? 'sel' : ''}" role="option" aria-selected="${k === gSel}" data-k="${k++}">${o.html}</div>`).join('')).join('')
+    : `<div class="gempty">No match for “${esc(raw)}”.<br><span class="faint">Try a company name, a sector like “pharma”, or a word like “news”.</span></div>`;
+  gres.querySelectorAll('.gopt').forEach((o) => { o.onmousedown = (e) => { e.preventDefault(); pick(+o.dataset.k); }; o.onmousemove = () => { if (gSel !== +o.dataset.k) { gSel = +o.dataset.k; markSel(); } }; });
+  openSearch(true);
+}
+function markSel() { gres.querySelectorAll('.gopt').forEach((o) => { const on = +o.dataset.k === gSel; o.classList.toggle('sel', on); o.setAttribute('aria-selected', on); if (on) o.scrollIntoView({ block: 'nearest' }); }); }
+function openSearch(on) { gres.hidden = !on; gq.setAttribute('aria-expanded', on); document.getElementById('gsearch').classList.toggle('open', on); }
+function pick(k) { const o = gOpts[k]; if (!o) return; o.go(); gq.value = ''; gclr.hidden = true; openSearch(false); gq.blur(); }
+gq.addEventListener('focus', async () => { await ensureSearchData(); drawSearch(); });
+gq.addEventListener('input', () => { gSel = 0; drawSearch(); });
+gq.addEventListener('blur', () => setTimeout(() => openSearch(false), 120));
+gq.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); gSel = Math.min(gOpts.length - 1, gSel + 1); markSel(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); gSel = Math.max(0, gSel - 1); markSel(); }
+  else if (e.key === 'Enter') { e.preventDefault(); pick(gSel); }
+  else if (e.key === 'Escape') { if (gq.value) { gq.value = ''; drawSearch(); } else { openSearch(false); gq.blur(); } }
+});
+gclr.addEventListener('mousedown', (e) => { e.preventDefault(); gq.value = ''; gSel = 0; drawSearch(); gq.focus(); });
+function closeOverlay() { document.getElementById('overlay').innerHTML = ''; }
+const openPalette = () => gq.focus();
 function openShortcuts() {
-  const keys = [['Ctrl / ⌘ + K', 'Search everything'], ['/', 'Filter the dashboard'], ['g then d', 'Dashboard'], ['g then n', 'News'], ['g then p', 'DRHP pipeline'], ['g then c', 'Compare'], ['t', 'Toggle light / dark'], ['?', 'This help'], ['Esc', 'Close']];
+  const keys = [['/', 'Search everything'], ['g then d', 'Dashboard'], ['g then n', 'News'], ['g then p', 'DRHP pipeline'], ['g then c', 'Compare'], ['t', 'Toggle light / dark'], ['?', 'This help'], ['Esc', 'Close']];
   document.getElementById('overlay').innerHTML = `<div class="overlay" id="ovbg"><div class="shortcuts" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2>${keys.map(([k, l]) => `<div class="row"><span>${l}</span><span>${k.split(' ').map((x) => (['then', '+', '/'].includes(x) && k !== '/' ? `<span class="faint small"> ${x} </span>` : `<kbd>${esc(x)}</kbd>`)).join('')}</span></div>`).join('')}</div></div>`;
   document.getElementById('ovbg').onclick = (e) => { if (e.target.id === 'ovbg') closeOverlay(); };
 }
-document.getElementById('cmdk').onclick = openPalette;
 let gPending = 0;
 addEventListener('keydown', (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
   if (e.key === 'Escape') { closeOverlay(); if (typing) document.activeElement.blur(); return; }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === '/') { const q = document.getElementById('q'); if (q) { e.preventDefault(); q.focus(); } else { e.preventDefault(); openPalette(); } return; }
+  if (e.key === '/') { e.preventDefault(); gq.focus(); return; }
   if (e.key === '?') { openShortcuts(); return; }
   if (e.key === 't') { document.getElementById('theme').click(); return; }
   if (e.key === 'g') { gPending = Date.now(); return; }
@@ -882,24 +928,58 @@ const applyUpdates = debounce(() => {
   pipelineDirty = false;
 }, 1200);
 
+// One handler for every news item, whether it was pushed (local server) or found by polling (hosted).
+function onNews(n, quiet = false) {
+  const i = S.news.findIndex((x) => x.id === n.id);
+  if (i >= 0) S.news.splice(i, 1);
+  S.news.unshift(n);
+  if (n.slug) pendingSlugs.add(n.slug);
+  if (n.type === 'filing' || n.type === 'document') pipelineDirty = true;
+  if (quiet) return;
+  renderTicker(); toast(n);
+  const h = location.hash || '#/';
+  if (h.startsWith('#/news')) { const f = document.getElementById('newsfeed'); if (f) { f.innerHTML = newsList(); f.querySelector('.news')?.classList.add('fresh'); wireNews(f); } }
+  else { S.unread++; setBadge(); }
+  const side = document.getElementById('sidefeed');
+  if (side) { side.querySelector(`[data-id="${CSS.escape(n.id)}"]`)?.remove(); side.insertAdjacentHTML('afterbegin', newsItem(n, true)); wireNews(side); }
+}
+
+// Live updates: a push stream when the full server is running (npm start); on static hosting
+// (Vercel) there is no stream, so the page polls for fresh data every minute instead.
 function connect() {
+  let opened = false;
   const es = new EventSource('/api/stream');
-  es.onopen = () => { S.live = true; renderSync(); };
-  es.onerror = () => { S.live = false; renderSync(); };
+  es.onopen = () => { opened = true; S.live = true; S.mode = 'push'; renderSync(); };
+  es.onerror = () => { if (!opened) { es.close(); startPolling(); } else { S.live = false; renderSync(); } };
   es.addEventListener('status', (e) => { S.status = JSON.parse(e.data); renderSync(); });
   es.addEventListener('update', (e) => { const u = JSON.parse(e.data); if (u.slug) pendingSlugs.add(u.slug); if (u.pipeline) pipelineDirty = true; applyUpdates(); });
-  es.addEventListener('news', (e) => {
-    const n = JSON.parse(e.data);
-    const i = S.news.findIndex((x) => x.id === n.id);
-    if (i >= 0) S.news.splice(i, 1);
-    S.news.unshift(n);
-    renderTicker(); toast(n);
-    const h = location.hash || '#/';
-    if (h.startsWith('#/news')) { const f = document.getElementById('newsfeed'); if (f) { f.innerHTML = newsList(); f.querySelector('.news')?.classList.add('fresh'); wireNews(f); } }
-    else { S.unread++; setBadge(); }
-    const side = document.getElementById('sidefeed');
-    if (side) { side.querySelector(`[data-id="${CSS.escape(n.id)}"]`)?.remove(); side.insertAdjacentHTML('afterbegin', newsItem(n, true)); wireNews(side); }
-  });
+  es.addEventListener('news', (e) => onNews(JSON.parse(e.data)));
+}
+let polling = null;
+function startPolling() {
+  if (polling) return;
+  S.mode = 'poll'; S.live = true; renderSync();
+  const tick = async () => {
+    try {
+      const [{ news }, status] = await Promise.all([api('/api/news?limit=80'), api('/api/status')]);
+      S.live = true; S.status = status;
+      const seen = new Set(S.news.map((n) => n.id));
+      const fresh = news.filter((n) => !seen.has(n.id)).reverse();
+      for (const n of fresh) onNews(n, fresh.length > 6); // a big batch (e.g. after sleep) updates quietly
+      if (fresh.length > 6) renderTicker();
+      softRefresh();
+    } catch { S.live = false; }
+    renderSync();
+  };
+  polling = setInterval(tick, 60_000);
+}
+// Re-render whatever is on screen with fresh data, keeping scroll position and inputs.
+function softRefresh() {
+  const h = location.hash || '#/';
+  if (h.startsWith('#/ipo/')) rerenderDetail(decodeURIComponent(h.slice(6)));
+  else if (h.startsWith('#/pipeline')) { if (pipelineDirty) { pipelineDirty = false; route(); } }
+  else if (h.startsWith('#/news') || h.startsWith('#/method') || h.startsWith('#/compare')) return;
+  else { const slugs = [...pendingSlugs]; pendingSlugs.clear(); refreshDashboard(slugs).catch(() => {}); }
 }
 
 // ---------- sticky offsets follow the real header height (it wraps on narrow screens) ----------
@@ -911,5 +991,7 @@ new ResizeObserver(() => { setHdr(); movePill(); }).observe(document.querySelect
   try { const { news } = await api('/api/news?limit=60'); S.news = news; renderTicker(); } catch { renderTicker(); }
   try { S.status = await api('/api/status'); } catch {}
   renderSync(); connect(); route();
-  setInterval(() => { renderSync(); document.querySelectorAll('.news .tm').forEach(() => {}); }, 60_000);
+  // Even with the push stream, quietly re-render every 3 minutes so prices, countdowns and "x ago" stay fresh.
+  setInterval(() => { renderSync(); if (S.mode === 'push' && document.visibilityState === 'visible') softRefresh(); }, 180_000);
+  setInterval(renderSync, 60_000);
 })();

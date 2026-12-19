@@ -21,7 +21,12 @@
     <a href="#/method" data-nav="method">How it works</a>
     <span class="pillbg" id="pillbg"></span>
   </nav>
-  <button class="cmdk" id="cmdk" title="Search everything (Ctrl+K)"><span>⌕</span><span class="t">Jump to IPO…</span><kbd>Ctrl K</kbd></button>
+  <div class="gsearch" id="gsearch">
+    <span class="gic" aria-hidden="true">⌕</span>
+    <input id="gq" type="search" placeholder="Search IPOs, sectors, filings…" autocomplete="off" spellcheck="false" aria-label="Search IPOs, sectors and filings" role="combobox" aria-expanded="false" aria-controls="gres" aria-autocomplete="list">
+    <button class="gclr" id="gclr" type="button" aria-label="Clear search" hidden>✕</button>
+    <div class="gres" id="gres" role="listbox" hidden></div>
+  </div>
   <div class="sync" id="sync"></div>
   <button class="iconbtn" id="theme" title="Toggle light / dark" aria-label="Toggle theme">◐</button>
 </header>

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/api/ipos/:slug", "destination": "https://raw.githubusercontent.com/praneeth-0107/ipo_desk/data/api/ipos/:slug.json" },
+    { "source": "/api/:name", "destination": "https://raw.githubusercontent.com/praneeth-0107/ipo_desk/data/api/:name.json" }
+  ]
+}

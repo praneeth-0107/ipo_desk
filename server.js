@@ -1,77 +1,20 @@
 import express from 'express';
 import cron from 'node-cron';
 import { getDb } from './lib/store.js';
-import { analyze } from './lib/analysis.js';
+import { iposView, ipoView, pipelineView, newsView, listingsView, statusView } from './lib/views.js';
 import { bus } from './lib/events.js';
 import { fullRefresh, refreshMarket, refreshDocuments, refreshFilings, refreshListings, isRunning, backfillNews } from './lib/refresh.js';
-import { SOURCE_NAME } from './lib/sources/market.js';
 
 const PORT = +process.env.PORT || 3030;
 const app = express();
 app.use(express.static('public'));
 
-const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); // IST date
-
-function phase(ipo) {
-  const t = today();
-  if (ipo.listDate && ipo.listDate <= t) return 'listed';
-  if (['open', 'closed', 'upcoming'].includes(ipo.status) && !(ipo.status === 'open' && ipo.closeDate < t)) return ipo.status;
-  if (ipo.openDate && ipo.openDate > t) return 'upcoming';
-  if (ipo.closeDate && ipo.closeDate >= t) return 'open';
-  return 'closed';
-}
-
-function summary(ipo) {
-  const a = analyze(ipo);
-  return {
-    slug: ipo.slug, name: ipo.name, sector: ipo.sector, logoUrl: ipo.logoUrl, phase: phase(ipo),
-    openDate: ipo.openDate, closeDate: ipo.closeDate, listDate: ipo.listDate, allotmentDate: ipo.allotmentDate,
-    priceMin: ipo.priceMin, priceMax: ipo.priceMax, lotSize: ipo.lotSize, issueSizeCr: ipo.issueSizeCr,
-    gmp: ipo.gmp, gmpPercent: ipo.gmpPercent, subscription: ipo.subscription,
-    gmpTrend: (ipo.gmpHistory || []).slice(-12).map((h) => h.gmp),
-    score: a.score, signal: a.signal, estListing: a.estListing, gainPerLot: a.gainPerLot,
-    revenueCagr: a.growth?.revenueCagr ?? null, patMargin: a.growth?.patMargin ?? null,
-    docStatus: ipo.document ? (ipo.document.error ? 'error' : 'parsed') : 'pending',
-    doubts: ipo.document?.doubts?.length || 0,
-    listing: ipo.listing || null,
-  };
-}
-
-app.get('/api/ipos', (req, res) => {
-  const db = getDb();
-  const cutoff = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-  const list = Object.values(db.ipos).filter((i) => !i.listDate || i.listDate >= cutoff).map(summary);
-  const order = { open: 0, closed: 1, upcoming: 2, listed: 3 };
-  list.sort((a, b) => order[a.phase] - order[b.phase] || (a.closeDate || '').localeCompare(b.closeDate || ''));
-  res.json({ ipos: list, status: db.status, source: SOURCE_NAME, generatedAt: new Date().toISOString() });
-});
-
-app.get('/api/ipos/:slug', (req, res) => {
-  const ipo = getDb().ipos[req.params.slug];
-  if (!ipo) return res.status(404).json({ error: 'not found' });
-  const news = (getDb().news || []).filter((n) => n.slug === ipo.slug).slice(0, 25);
-  res.json({ ...ipo, phase: phase(ipo), analysis: analyze(ipo), source: SOURCE_NAME, news });
-});
-
-app.get('/api/pipeline', (req, res) => {
-  const db = getDb();
-  const parsed = db.pipeline || {};
-  res.json({ filings: (db.filings || []).map((f) => ({ ...f, ...(parsed[f.page] || {}), growth: analyze({ document: parsed[f.page]?.document }).growth })) });
-});
-
-app.get('/api/news', (req, res) => {
-  const limit = Math.min(+req.query.limit || 100, 400);
-  res.json({ news: (getDb().news || []).slice(0, limit) });
-});
-
-// GMP vs actual listing for recently listed IPOs
-app.get('/api/listings', (req, res) => {
-  const rows = Object.values(getDb().ipos).filter((i) => i.listing?.price).map((i) => ({ slug: i.slug, name: i.name, logoUrl: i.logoUrl, sector: i.sector, ...i.listing }))
-    .sort((a, b) => (b.listedOn || '').localeCompare(a.listedOn || ''));
-  res.json({ listings: rows });
-});
-
-app.get('/api/status', (req, res) => res.json(getDb().status));
+app.get('/api/ipos', (req, res) => res.json(iposView()));
+app.get('/api/ipos/:slug', (req, res) => { const v = ipoView(req.params.slug); v ? res.json(v) : res.status(404).json({ error: 'not found' }); });
+app.get('/api/pipeline', (req, res) => res.json(pipelineView()));
+app.get('/api/news', (req, res) => res.json(newsView(+req.query.limit || 100)));
+app.get('/api/listings', (req, res) => res.json(listingsView()));
+app.get('/api/status', (req, res) => res.json(statusView()));
 
 // Live push: browsers keep this open and get every news event and data change as it happens.
 app.get('/api/stream', (req, res) => {
