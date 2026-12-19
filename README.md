@@ -25,6 +25,17 @@ new SEBI filings and finished DRHP analyses. Browsers hold a live connection (`/
 events), so news appears instantly as a toast, in the ticker and in the feed, and the open page updates
 in place. `npm run refresh` runs one cycle from the command line (`-- --force` re-parses all documents).
 
+## Using the site
+
+- **Dashboard**: live cards (or a sortable table) with GMP trend, subscription, countdown and score.
+  Filter by status, sector or text; sort by GMP, subscription, score, growth or closing date.
+- **★ Watchlist**: star any IPO; filter to your watchlist; its news is marked in the feed.
+- **Compare**: tap *+ Compare* on up to three IPOs for a side-by-side table with the best value in each row highlighted.
+- **IPO page**: dates timeline, GMP chart, category-wise subscription, listing-gain calculator,
+  score breakdown, DRHP shareholders and financial growth, and that IPO's news.
+- **Keyboard**: `Ctrl/⌘ K` search everything · `/` filter · `g d` / `g n` / `g p` / `g c` go to a page · `t` theme · `?` help.
+- Light and dark themes (follows your system; toggle with ◐).
+
 ## Data sources
 
 | Data | Source |

@@ -4,19 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IPO Desk — Live mainboard IPO GMP, subscription & DRHP analysis</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' x2='1'><stop offset='0' stop-color='%234338ca'/><stop offset='1' stop-color='%230e9f9a'/></linearGradient></defs><rect width='32' height='32' rx='9' fill='url(%23g)'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'>₹</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' x2='1'><stop offset='0' stop-color='%235b3df5'/><stop offset='1' stop-color='%23f08a24'/></linearGradient></defs><rect width='32' height='32' rx='9' fill='url(%23g)'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'>₹</text></svg>">
 <script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div class="aurora-bg" aria-hidden="true"><span></span><span></span><span></span></div>
+<div class="progress" id="progress"></div>
 <header class="top">
-  <a href="#/" class="brand"><span class="mark">₹</span> IPO Desk</a>
+  <a href="#/" class="brand"><span class="mark">₹</span> <span>IPO <span class="wm">Desk</span></span></a>
   <nav>
     <a href="#/" data-nav="list">Dashboard</a>
     <a href="#/news" data-nav="news">News<span class="badge" id="newsBadge" hidden>0</span></a>
     <a href="#/pipeline" data-nav="pipeline">DRHP pipeline</a>
+    <a href="#/compare" data-nav="compare">Compare</a>
     <a href="#/method" data-nav="method">How it works</a>
+    <span class="pillbg" id="pillbg"></span>
   </nav>
+  <button class="cmdk" id="cmdk" title="Search everything (Ctrl+K)"><span>⌕</span><span class="t">Jump to IPO…</span><kbd>Ctrl K</kbd></button>
   <div class="sync" id="sync"></div>
   <button class="iconbtn" id="theme" title="Toggle light / dark" aria-label="Toggle theme">◐</button>
 </header>
@@ -28,7 +33,9 @@
 </footer>
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--brand)" stop-opacity=".28"/><stop offset="1" stop-color="var(--brand)" stop-opacity="0"/></linearGradient></defs></svg>
+<div id="tray"></div>
+<div id="overlay"></div>
+<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--brand)" stop-opacity=".32"/><stop offset="1" stop-color="var(--brand)" stop-opacity="0"/></linearGradient></defs></svg>
 <script src="app.js" type="module"></script>
 </body>
 </html>

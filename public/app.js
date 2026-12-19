@@ -22,8 +22,40 @@ const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = se
 const S = {
   ipos: [], news: [], status: {}, live: false, unread: 0,
   filter: localStorage.getItem('filter') || 'active', sort: localStorage.getItem('sort') || 'smart', view: localStorage.getItem('view') || 'cards', q: '',
-  newsType: 'all', fin: 'revenue', gmpRange: 'all', calc: {},
+  newsType: 'all', fin: 'revenue', gmpRange: 'all', calc: {}, sector: '',
+  watch: new Set(JSON.parse(localStorage.getItem('watch') || '[]')),
+  cmp: JSON.parse(localStorage.getItem('cmp') || '[]'),
+  lastGmp: {},
 };
+const saveWatch = () => localStorage.setItem('watch', JSON.stringify([...S.watch]));
+const saveCmp = () => localStorage.setItem('cmp', JSON.stringify(S.cmp));
+const starBtn = (slug) => `<button class="star ${S.watch.has(slug) ? 'on' : ''}" data-star="${esc(slug)}" title="${S.watch.has(slug) ? 'Remove from' : 'Add to'} watchlist" aria-label="Toggle watchlist" aria-pressed="${S.watch.has(slug)}">${S.watch.has(slug) ? '★' : '☆'}</button>`;
+const cmpBtn = (slug) => `<button class="cmp ${S.cmp.includes(slug) ? 'on' : ''}" data-cmp="${esc(slug)}" title="Compare side by side (up to 3)">${S.cmp.includes(slug) ? '✓ Comparing' : '+ Compare'}</button>`;
+// Star and compare buttons work anywhere on the page (cards, rows, detail hero).
+document.addEventListener('click', (e) => {
+  const st = e.target.closest('[data-star]');
+  if (st) {
+    e.stopPropagation(); e.preventDefault();
+    const slug = st.dataset.star;
+    S.watch.has(slug) ? S.watch.delete(slug) : S.watch.add(slug); saveWatch();
+    document.querySelectorAll(`[data-star="${CSS.escape(slug)}"]`).forEach((b) => { const on = S.watch.has(slug); b.classList.toggle('on', on); b.textContent = on ? '★' : '☆'; b.setAttribute('aria-pressed', on); });
+    document.querySelectorAll(`.ipo[data-slug="${CSS.escape(slug)}"]`).forEach((c) => c.classList.toggle('watched', S.watch.has(slug)));
+    if (S.filter === 'watch') renderGrid();
+    renderControls();
+    return;
+  }
+  const cb = e.target.closest('[data-cmp]');
+  if (cb) {
+    e.stopPropagation(); e.preventDefault();
+    const slug = cb.dataset.cmp;
+    if (S.cmp.includes(slug)) S.cmp = S.cmp.filter((x) => x !== slug);
+    else { S.cmp.push(slug); if (S.cmp.length > 3) S.cmp.shift(); }
+    saveCmp();
+    document.querySelectorAll('[data-cmp]').forEach((b) => { const on = S.cmp.includes(b.dataset.cmp); b.classList.toggle('on', on); b.textContent = on ? '✓ Comparing' : '+ Compare'; });
+    renderTray();
+    if ((location.hash || '').startsWith('#/compare')) route();
+  }
+}, true);
 let gen = 0; // render generation: a slow fetch from an old view must never overwrite the current one
 
 // ---------- theme ----------
@@ -168,7 +200,7 @@ function lineChart(points, { h = 220, unit = (v) => fmt(v), sub = () => '' } = {
 const NEWS_ICON = { gmp: '₹', subscription: '▤', new_ipo: '★', price_band: '⌗', dates: '◷', status: '●', filing: '⎙', document: '✓' };
 function newsItem(n, fresh = false) {
   const href = n.slug ? `#/ipo/${encodeURIComponent(n.slug)}` : n.url || (n.type === 'document' || n.type === 'filing' ? '#/pipeline' : '');
-  return `<div class="news${fresh ? ' fresh' : ''}" data-href="${esc(href)}" tabindex="0">
+  return `<div class="news${fresh ? ' fresh' : ''}${n.slug && S.watch.has(n.slug) ? ' watched' : ''}" data-href="${esc(href)}" tabindex="0">
     <span class="ni ${esc(n.type)} ${esc(n.tone || '')}">${n.type === 'gmp' ? (n.tone === 'down' ? '▼' : '▲') : NEWS_ICON[n.type] || '•'}</span>
     <div class="tx"><div class="tt">${esc(n.title)}</div>${n.detail ? `<div class="dt">${esc(n.detail)}</div>` : ''}</div>
     <span class="tm" title="${esc(new Date(n.t).toLocaleString('en-IN'))}">${esc(ago(n.t))}</span></div>`;
@@ -223,7 +255,8 @@ const SORTS = {
 };
 function visibleIpos() {
   const q = S.q.trim().toLowerCase();
-  let list = S.ipos.filter((i) => (S.filter === 'active' ? i.phase !== 'listed' : S.filter === 'all' || i.phase === S.filter));
+  let list = S.ipos.filter((i) => (S.filter === 'active' ? i.phase !== 'listed' : S.filter === 'watch' ? S.watch.has(i.slug) : S.filter === 'all' || i.phase === S.filter));
+  if (S.sector) list = list.filter((i) => i.sector === S.sector);
   if (q) list = list.filter((i) => `${i.name} ${i.sector || ''}`.toLowerCase().includes(q));
   const cmp = SORTS[S.sort]?.[1];
   return cmp ? [...list].sort(cmp) : list;
@@ -231,10 +264,11 @@ function visibleIpos() {
 function card(i, k) {
   const s = i.subscription || {};
   const fill = ok(s.total) ? Math.min(100, (Math.log10(1 + s.total) / Math.log10(101)) * 100) : 0;
-  return `<article class="ipo p-${esc(i.phase)}" data-slug="${esc(i.slug)}" tabindex="0" style="animation-delay:${Math.min(k, 12) * 40}ms">
-    <div class="head">${logo(i)}<div class="nm"><b>${esc(i.name)}</b><span>${esc(i.sector || 'Mainboard')}</span></div>${phasePill(i.phase)}</div>
+  const prev = S.lastGmp[i.slug], tick = ok(prev) && ok(i.gmp) && prev !== i.gmp ? (i.gmp > prev ? 'tick-up' : 'tick-down') : '';
+  return `<article class="ipo p-${esc(i.phase)}${S.watch.has(i.slug) ? ' watched' : ''}" data-slug="${esc(i.slug)}" tabindex="0" style="animation-delay:${Math.min(k, 12) * 40}ms">
+    <div class="head">${logo(i)}<div class="nm"><b>${esc(i.name)}</b><span>${esc(i.sector || 'Mainboard')}</span></div>${starBtn(i.slug)}</div>
     <div class="gm">
-      <div><div class="lab">GMP</div><div class="big ${tone(i.gmp)}">${ok(i.gmp) ? inr(i.gmp, 1) : '–'}</div><div class="small ${tone(i.gmpPercent)}" style="font-weight:700">${pct(i.gmpPercent)}${ok(i.estListing) ? `<span class="faint" style="font-weight:500"> · est. ${inr(i.estListing, 0)}</span>` : ''}</div></div>
+      <div><div class="lab">GMP</div><div class="big ${tone(i.gmp)} ${tick}">${ok(i.gmp) ? inr(i.gmp, 1) : '–'}</div><div class="small ${tone(i.gmpPercent)}" style="font-weight:700">${pct(i.gmpPercent)}${ok(i.estListing) ? `<span class="faint" style="font-weight:500"> · est. ${inr(i.estListing, 0)}</span>` : ''}</div></div>
       ${spark(i.gmpTrend)}
     </div>
     <div class="facts">
@@ -242,6 +276,7 @@ function card(i, k) {
       <div><span>Issue size</span><b>${cr(i.issueSizeCr)}</b></div>
       <div><span>Gain / lot</span><b class="${tone(i.gainPerLot)}">${inr(i.gainPerLot)}</b></div>
     </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">${phasePill(i.phase)}${cmpBtn(i.slug)}</div>
     <div class="foot">
       <div class="subbar"><div class="row"><span>Subscribed <b style="color:var(--ink)">${xx(s.total)}</b>${s.isFinal ? ' · final' : s.day ? ` · day ${s.day}` : ''}</span><span class="cd" data-cd="${esc(i.slug)}">${esc(countdown(i))}</span></div>
         <div class="track2" title="Overall subscription (log scale, 100x = full)"><span data-w="${fill}%"></span></div></div>
@@ -253,7 +288,7 @@ function tableView(list) {
   const th = (k, l, cls = '') => `<th class="sortable ${cls}" data-sort="${k}">${l}${S.sort === k ? ' <span class="ar">▼</span>' : ''}</th>`;
   return `<div class="card tablewrap"><table><thead><tr><th>Company</th><th>Status</th>${th('closing', 'Dates')}<th class="r">Price</th>${th('size', 'Issue', 'r')}${th('gmp', 'GMP', 'r')}<th>Trend</th>${th('sub', 'Subscribed', 'r')}${th('growth', 'Rev. CAGR', 'r')}${th('score', 'Score')}</tr></thead><tbody>
     ${list.map((i) => `<tr class="link" data-slug="${esc(i.slug)}" tabindex="0">
-      <td><div class="co">${logo(i)}<div><b>${esc(i.name)}</b><span>${esc(i.sector || '')}</span></div></div></td>
+      <td><div class="co">${starBtn(i.slug)}${logo(i)}<div><b>${esc(i.name)}</b><span>${esc(i.sector || '')}</span></div></div></td>
       <td>${phasePill(i.phase)}<div class="cd" data-cd="${esc(i.slug)}">${esc(countdown(i))}</div></td>
       <td class="small num nw">${d8(i.openDate)} – ${d8(i.closeDate)}</td>
       <td class="r num nw">${inr(i.priceMax)}<div class="faint small">lot ${fmt(i.lotSize, 0)}</div></td>
@@ -273,15 +308,28 @@ function renderGrid(flash = []) {
   el.querySelectorAll('[data-slug]').forEach((c) => { const go = () => (location.hash = '#/ipo/' + c.dataset.slug); c.onclick = go; c.onkeydown = (e) => e.key === 'Enter' && go(); });
   el.querySelectorAll('th[data-sort]').forEach((h) => (h.onclick = () => { S.sort = h.dataset.sort; localStorage.setItem('sort', S.sort); renderControls(); renderGrid(); }));
   for (const s of flash) el.querySelector(`[data-slug="${CSS.escape(s)}"]`)?.classList.add('flash');
+  // 3D tilt + spotlight that follows the pointer
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) el.querySelectorAll('.ipo').forEach((c) => {
+    c.addEventListener('pointermove', (e) => {
+      const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      c.style.setProperty('--mx', `${x * 100}%`); c.style.setProperty('--my', `${y * 100}%`);
+      c.style.setProperty('--rx', `${(0.5 - y) * 7}deg`); c.style.setProperty('--ry', `${(x - 0.5) * 9}deg`);
+    });
+    c.addEventListener('pointerleave', () => { c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); });
+  });
+  for (const i of S.ipos) S.lastGmp[i.slug] = i.gmp;
   animateIn(el);
 }
 function renderControls() {
   const el = document.getElementById('controls'); if (!el) return;
   const counts = S.ipos.reduce((a, i) => ((a[i.phase] = (a[i.phase] || 0) + 1), a), {});
-  const chips = [['active', 'Active'], ['open', 'Open'], ['upcoming', 'Upcoming'], ['closed', 'Awaiting listing'], ['listed', 'Listed'], ['all', 'All']];
+  counts.watch = S.ipos.filter((i) => S.watch.has(i.slug)).length;
+  const chips = [['active', 'Active'], ['open', 'Open'], ['upcoming', 'Upcoming'], ['closed', 'Awaiting listing'], ['listed', 'Listed'], ['watch', '★ Watchlist'], ['all', 'All']];
+  const secSel = el.querySelector('#sector');
+  if (secSel) { const secs = [...new Set(S.ipos.map((i) => i.sector).filter(Boolean))].sort(); secSel.innerHTML = `<option value="">All sectors</option>` + secs.map((x) => `<option ${S.sector === x ? 'selected' : ''}>${esc(x)}</option>`).join(''); }
   el.querySelector('.chips').innerHTML = chips.map(([k, l]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-f="${k}">${l}${counts[k] ? `<span class="n">${counts[k]}</span>` : ''}</button>`).join('');
   el.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { S.filter = b.dataset.f; localStorage.setItem('filter', S.filter); renderControls(); renderGrid(); }));
-  el.querySelector('select').value = S.sort;
+  el.querySelector('#sort').value = S.sort;
   el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.view));
 }
 function heroKpis() {
@@ -292,8 +340,8 @@ function heroKpis() {
   const money = open.reduce((a, i) => a + (i.issueSizeCr || 0), 0);
   return `
     <div class="hk"><div class="l">Open for bidding</div><div class="v" data-count="${open.length}">${open.length}</div><div class="s">${live.filter((i) => i.phase === 'upcoming').length} upcoming · ${live.filter((i) => i.phase === 'closed').length} awaiting listing</div></div>
-    <div class="hk"><div class="l">Highest GMP</div><div class="v" ${best ? `data-count="${best.gmpPercent}" data-dec="1" data-pre="${best.gmpPercent > 0 ? '+' : ''}" data-suf="%"` : ''}>${best ? pct(best.gmpPercent) : '–'}</div><div class="s">${esc(best?.name || '')}</div></div>
-    <div class="hk"><div class="l">Most subscribed</div><div class="v" ${hot ? `data-count="${hot.subscription.total}" data-dec="2" data-suf="x"` : ''}>${hot ? xx(hot.subscription.total) : '–'}</div><div class="s">${esc(hot?.name || '')}</div></div>
+    <div class="hk click" data-go="#/ipo/${esc(best?.slug || '')}" title="Open ${esc(best?.name || '')}"><div class="l">Highest GMP ↗</div><div class="v" ${best ? `data-count="${best.gmpPercent}" data-dec="1" data-pre="${best.gmpPercent > 0 ? '+' : ''}" data-suf="%"` : ''}>${best ? pct(best.gmpPercent) : '–'}</div><div class="s">${esc(best?.name || '')}</div></div>
+    <div class="hk click" data-go="#/ipo/${esc(hot?.slug || '')}" title="Open ${esc(hot?.name || '')}"><div class="l">Most subscribed ↗</div><div class="v" ${hot ? `data-count="${hot.subscription.total}" data-dec="2" data-suf="x"` : ''}>${hot ? xx(hot.subscription.total) : '–'}</div><div class="s">${esc(hot?.name || '')}</div></div>
     <div class="hk"><div class="l">Money raised by open IPOs</div><div class="v" data-count="${Math.round(money)}" data-pre="₹" data-suf=" Cr">${cr(money)}</div><div class="s">${S.ipos.filter((i) => i.docStatus === 'parsed').length} offer documents analysed</div></div>`;
 }
 async function dashboardView(my) {
@@ -302,15 +350,16 @@ async function dashboardView(my) {
   S.ipos = ipos; S.status = status; S.news = news;
   $app.innerHTML = `
     <section class="hero-band">
-      <h1>Indian mainboard IPOs, live</h1>
+      <h1>Every mainboard IPO, live.</h1>
       <p>Grey-market premium, subscription by investor category, and each company's shareholders and growth read straight from its DRHP — updated automatically as the market moves.</p>
       <div class="hero-kpis" id="kpis">${heroKpis()}</div>
     </section>
     <div class="layout">
       <div>
         <div class="controls" id="controls">
-          <div class="search"><input id="q" type="search" placeholder="Search company or sector…" value="${esc(S.q)}" aria-label="Search IPOs"></div>
-          <select class="sel" aria-label="Sort">${Object.entries(SORTS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('')}</select>
+          <div class="search"><input id="q" type="search" placeholder="Filter by company or sector…" value="${esc(S.q)}" aria-label="Search IPOs"><kbd>/</kbd></div>
+          <select class="sel" id="sector" aria-label="Sector"></select>
+          <select class="sel" id="sort" aria-label="Sort">${Object.entries(SORTS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('')}</select>
           <div class="seg" role="group" aria-label="View"><button data-v="cards">▦ Cards</button><button data-v="table">☰ Table</button></div>
           <div class="chips" style="flex-basis:100%"></div>
         </div>
@@ -320,9 +369,11 @@ async function dashboardView(my) {
     </div>`;
   const q = document.getElementById('q');
   q.oninput = debounce(() => { S.q = q.value; renderGrid(); }, 120);
-  document.querySelector('#controls select').onchange = (e) => { S.sort = e.target.value; localStorage.setItem('sort', S.sort); renderGrid(); };
+  document.getElementById('sort').onchange = (e) => { S.sort = e.target.value; localStorage.setItem('sort', S.sort); renderGrid(); };
+  document.getElementById('sector').onchange = (e) => { S.sector = e.target.value; renderGrid(); };
+  document.getElementById('kpis').onclick = (e) => { const h = e.target.closest('[data-go]'); if (h) location.hash = h.dataset.go; };
   document.querySelectorAll('#controls .seg button').forEach((b) => (b.onclick = () => { S.view = b.dataset.v; localStorage.setItem('view', S.view); renderControls(); renderGrid(); }));
-  renderControls(); renderGrid(); wireNews($app); animateIn(document.getElementById('kpis'));
+  renderControls(); renderGrid(); wireNews($app); animateIn(document.getElementById('kpis')); renderTray();
 }
 async function refreshDashboard(slugs) {
   const my = gen;
@@ -376,7 +427,7 @@ function wireCalc(ipo) {
   box.querySelector('#cgmp')?.addEventListener('click', () => { c.price = null; re(); });
 }
 function finChart(fin) {
-  const M = { revenue: ['Revenue from operations', ''], pat: ['Profit after tax', 'teal'], netWorth: ['Net worth', ''], borrowings: ['Borrowings', ''] };
+  const M = { revenue: ['Revenue from operations', ''], pat: ['Profit after tax', 'amber'], netWorth: ['Net worth', ''], borrowings: ['Borrowings', ''] };
   const [, cls] = M[S.fin];
   return vbars(fin.map((p) => ({ label: p.period, v: p[S.fin], extra: p.fy ? 'fiscal year' : 'interim period, not annualised' })), { unit: (v) => '₹' + fmt(v, Math.abs(v) >= 100 ? 0 : 1) + ' Cr', cls });
 }
@@ -401,7 +452,7 @@ async function detailView(slug, my, keepScroll = false) {
   $app.innerHTML = `
     <a class="back" href="#/">← All IPOs</a>
     <section class="hero-band anchor" id="overview">
-      <div class="dhero">${logo(ipo)}<div class="meta"><h1>${esc(ipo.name)} IPO</h1>
+      <div class="dhero">${logo(ipo)}<div class="meta"><h1 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${esc(ipo.name)} IPO ${starBtn(ipo.slug)} ${cmpBtn(ipo.slug)}</h1>
         <div class="row">${phasePill(ipo.phase)}<span>${esc(ipo.sector || '')}</span><span>·</span><span>${inr(ipo.priceMin)}–${inr(ipo.priceMax)}</span><span>·</span><span>lot ${fmt(ipo.lotSize, 0)}</span><span>·</span><span>${cr(ipo.issueSizeCr)}</span></div></div>
         <div style="display:flex;gap:12px;align-items:center;position:relative;z-index:1">${ring(a.score, a.signal, 96)}<div><div class="small" style="opacity:.8">IPO Desk score</div><div style="font-weight:800;font-size:18px">${esc(a.signal)}</div><div class="small" style="opacity:.8">${a.coverage}% of factors</div></div></div></div>
       <div class="timeline">${steps.map(([l, d], i) => `<div class="${d && d <= now ? 'done' : ''} ${i === nowIdx ? 'now' : ''}"><b>${d8(d)}</b>${l}</div>`).join('')}</div>
@@ -566,17 +617,140 @@ function methodView() {
       <h2 class="section">Score</h2><p>GMP 25 · subscription (QIB-weighted) 25 · revenue and profit growth 20 · margin, ROE and leverage 15 · P/E 10 · fresh issue vs OFS 5. A transparent summary of public data, not advice.</p></div></div>`;
 }
 
+// ======================================================================
+// Compare (up to 3 IPOs side by side; best value per row highlighted)
+// ======================================================================
+function renderTray() {
+  const el = document.getElementById('tray');
+  if (!S.cmp.length || (location.hash || '').startsWith('#/compare')) { el.innerHTML = ''; return; }
+  const items = S.cmp.map((slug) => S.ipos.find((i) => i.slug === slug) || { slug, name: slug });
+  el.innerHTML = `<div class="tray"><b class="small">Compare</b>${items.map((i) => `<span class="slot">${logo(i)}${esc(i.name)}<button data-cmp="${esc(i.slug)}" aria-label="Remove">✕</button></span>`).join('')}
+    <button class="btn primary" id="gocmp" ${items.length < 2 ? 'disabled title="Pick at least two"' : ''}>Compare ${items.length} →</button></div>`;
+  document.getElementById('gocmp').onclick = () => (location.hash = '#/compare');
+}
+async function compareView(my) {
+  const list = await Promise.all(S.cmp.map((s) => api('/api/ipos/' + encodeURIComponent(s)).catch(() => null)));
+  if (my !== gen) return;
+  const ipos = list.filter(Boolean);
+  if (ipos.length < 2) {
+    $app.innerHTML = `<h1>Compare <span class="grad">IPOs</span></h1><div class="card section empty">Pick two or three IPOs with <b>+ Compare</b> on the dashboard cards to see them side by side.<div class="section"><a class="btn primary" href="#/">Go to dashboard</a></div></div>`;
+    return;
+  }
+  const g = (i) => i.analysis.growth || {};
+  const rows = [
+    ['Status', (i) => i.phase, null],
+    ['Price band', (i) => `${inr(i.priceMin)}–${inr(i.priceMax)}`, null],
+    ['Issue size', (i) => i.issueSizeCr, 'max', cr],
+    ['GMP', (i) => i.gmp, 'max', (v) => inr(v, 1)],
+    ['GMP %', (i) => i.gmpPercent, 'max', pct],
+    ['Subscribed (total)', (i) => i.subscription?.total, 'max', xx],
+    ['QIB subscription', (i) => i.subscription?.qib, 'max', xx],
+    ['Retail subscription', (i) => i.subscription?.retail, 'max', xx],
+    ['Gain per lot (GMP)', (i) => i.analysis.gainPerLot, 'max', inr],
+    ['Min. investment', (i) => i.analysis.minInvestment, 'min', inr],
+    ['Revenue CAGR', (i) => g(i).revenueCagr, 'max', pct],
+    ['Profit CAGR', (i) => g(i).patCagr, 'max', pct],
+    ['PAT margin', (i) => g(i).patMargin, 'max', (v) => pct(v, false)],
+    ['ROE', (i) => g(i).roe, 'max', (v) => pct(v, false)],
+    ['Debt / equity', (i) => g(i).debtToEquity, 'min', (v) => fmt(v)],
+    ['P/E at upper band', (i) => i.analysis.pe, 'min', (v) => (ok(v) ? fmt(v, 1) + 'x' : '–')],
+    ['Fresh issue share', (i) => (i.issueSizeCr && ok(i.freshIssueCr) ? (i.freshIssueCr / i.issueSizeCr) * 100 : null), 'max', (v) => pct(v, false)],
+    ['Largest shareholder', (i) => { const h = i.document?.shareholders?.holders?.[0]; return h ? `${h.name} (${fmt(h.pct, 1)}%)` : '–'; }, null],
+    ['IPO Desk score', (i) => i.analysis.score, 'max', (v) => (ok(v) ? String(v) : '–')],
+  ];
+  const cell = ([, get, best, f = (v) => esc(v ?? '–')], i, all) => {
+    const v = get(i), vals = all.map(get).filter(ok);
+    const isBest = best && ok(v) && vals.length > 1 && v === (best === 'max' ? Math.max(...vals) : Math.min(...vals));
+    return `<td class="num ${isBest ? 'best' : ''}">${best ? f(v) : esc(v ?? '–')}${isBest ? ' ✓' : ''}</td>`;
+  };
+  $app.innerHTML = `<h1>Compare <span class="grad">IPOs</span></h1><p class="muted">Best value in each row is highlighted. Change the selection with + Compare on any card.</p>
+    <div class="card section tablewrap"><table class="cmpgrid"><thead><tr><th></th>${ipos.map((i) => `<th class="cmphead">${logo(i)}<a href="#/ipo/${esc(i.slug)}">${esc(i.name)}</a><div class="section" style="margin-top:8px">${ring(i.analysis.score, i.analysis.signal)}</div><div style="margin-top:8px">${cmpBtn(i.slug)}</div></th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${esc(r[0])}</td>${ipos.map((i) => cell(r, i, ipos)).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="grid g2 section">
+      <div class="card"><h2>GMP %</h2>${hbars(ipos.map((i) => ({ label: i.name, v: i.gmpPercent })), { unit: pct })}</div>
+      <div class="card"><h2>Total subscription</h2>${hbars(ipos.map((i) => ({ label: i.name, v: i.subscription?.total })), { unit: xx })}</div>
+    </div>`;
+  wireTips($app); animateIn($app);
+}
+
+// ======================================================================
+// Command palette (Ctrl/⌘+K) and keyboard shortcuts
+// ======================================================================
+const PAGES = [['Dashboard', '#/', '⌂'], ['News', '#/news', '✦'], ['DRHP pipeline', '#/pipeline', '⎙'], ['Compare', '#/compare', '⇄'], ['How it works', '#/method', '?']];
+function closeOverlay() { document.getElementById('overlay').innerHTML = ''; }
+async function openPalette() {
+  if (!S.ipos.length) { try { S.ipos = (await api('/api/ipos')).ipos; } catch {} }
+  const ov = document.getElementById('overlay');
+  ov.innerHTML = `<div class="overlay" id="ovbg"><div class="palette" role="dialog" aria-label="Search"><input id="pq2" placeholder="Search IPOs, sectors, pages…" autocomplete="off"><div class="res" id="pres"></div>
+    <div class="hint"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div></div></div>`;
+  const inp = document.getElementById('pq2'), res = document.getElementById('pres');
+  let sel = 0, opts = [];
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase();
+    const ip = S.ipos.filter((i) => !q || `${i.name} ${i.sector || ''} ${i.phase}`.toLowerCase().includes(q)).slice(0, 8);
+    const pg = PAGES.filter(([l]) => !q || l.toLowerCase().includes(q));
+    opts = [...ip.map((i) => ({ href: '#/ipo/' + i.slug, html: `${logo(i)}<div><b>${esc(i.name)}</b><div class="small muted">${esc(i.sector || '')} · ${esc(i.phase)}</div></div><span class="k ${tone(i.gmpPercent)}">GMP ${pct(i.gmpPercent)}</span>` })),
+      ...pg.map(([l, h, ic]) => ({ href: h, html: `<span class="ic2">${ic}</span><b>${esc(l)}</b><span class="k">page</span>` }))];
+    sel = Math.min(sel, Math.max(0, opts.length - 1));
+    res.innerHTML = (ip.length ? '<div class="grp">IPOs</div>' : '') + opts.map((o, k) => (k === ip.length && pg.length ? '<div class="grp">Pages</div>' : '') + `<div class="opt ${k === sel ? 'sel' : ''}" data-k="${k}">${o.html}</div>`).join('') || '<div class="empty small">No matches</div>';
+    res.querySelectorAll('.opt').forEach((o) => { o.onclick = () => go(+o.dataset.k); o.onmousemove = () => { if (sel !== +o.dataset.k) { sel = +o.dataset.k; draw(); } }; });
+  };
+  const go = (k) => { const o = opts[k]; if (!o) return; closeOverlay(); location.hash = o.href; };
+  inp.oninput = () => { sel = 0; draw(); };
+  inp.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') { sel = Math.min(opts.length - 1, sel + 1); draw(); e.preventDefault(); res.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); res.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter') go(sel);
+  };
+  document.getElementById('ovbg').onclick = (e) => { if (e.target.id === 'ovbg') closeOverlay(); };
+  draw(); inp.focus();
+}
+function openShortcuts() {
+  const keys = [['Ctrl / ⌘ + K', 'Search everything'], ['/', 'Filter the dashboard'], ['g then d', 'Dashboard'], ['g then n', 'News'], ['g then p', 'DRHP pipeline'], ['g then c', 'Compare'], ['t', 'Toggle light / dark'], ['?', 'This help'], ['Esc', 'Close']];
+  document.getElementById('overlay').innerHTML = `<div class="overlay" id="ovbg"><div class="shortcuts" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2>${keys.map(([k, l]) => `<div class="row"><span>${l}</span><span>${k.split(' ').map((x) => (['then', '+', '/'].includes(x) && k !== '/' ? `<span class="faint small"> ${x} </span>` : `<kbd>${esc(x)}</kbd>`)).join('')}</span></div>`).join('')}</div></div>`;
+  document.getElementById('ovbg').onclick = (e) => { if (e.target.id === 'ovbg') closeOverlay(); };
+}
+document.getElementById('cmdk').onclick = openPalette;
+let gPending = 0;
+addEventListener('keydown', (e) => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
+  if (e.key === 'Escape') { closeOverlay(); if (typing) document.activeElement.blur(); return; }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === '/') { const q = document.getElementById('q'); if (q) { e.preventDefault(); q.focus(); } else { e.preventDefault(); openPalette(); } return; }
+  if (e.key === '?') { openShortcuts(); return; }
+  if (e.key === 't') { document.getElementById('theme').click(); return; }
+  if (e.key === 'g') { gPending = Date.now(); return; }
+  if (Date.now() - gPending < 1200) {
+    const to = { d: '#/', n: '#/news', p: '#/pipeline', c: '#/compare' }[e.key];
+    if (to) { location.hash = to; gPending = 0; }
+  }
+});
+
+// sliding indicator behind the active nav item + scroll progress
+function movePill() {
+  const on = document.querySelector('.top nav a.on'), pill = document.getElementById('pillbg');
+  if (!on || !pill) return;
+  pill.style.left = on.offsetLeft + 'px'; pill.style.width = on.offsetWidth + 'px';
+}
+addEventListener('scroll', () => {
+  const h = document.documentElement, max = h.scrollHeight - h.clientHeight;
+  document.getElementById('progress').style.width = (max > 0 ? (h.scrollTop / max) * 100 : 0) + '%';
+}, { passive: true });
+
 // ---------- router ----------
 async function route() {
   hideTip();
   const my = ++gen;
   const h = location.hash || '#/';
-  const nav = h.startsWith('#/pipeline') ? 'pipeline' : h.startsWith('#/method') ? 'method' : h.startsWith('#/news') ? 'news' : 'list';
+  const nav = h.startsWith('#/pipeline') ? 'pipeline' : h.startsWith('#/method') ? 'method' : h.startsWith('#/news') ? 'news' : h.startsWith('#/compare') ? 'compare' : 'list';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === nav));
+  movePill(); closeOverlay(); renderTray();
   try {
     if (h.startsWith('#/ipo/')) await detailView(decodeURIComponent(h.slice(6)), my);
     else if (nav === 'pipeline') await pipelineView(my);
     else if (nav === 'news') await newsView(my);
+    else if (nav === 'compare') { await compareView(my); scrollTo(0, 0); }
     else if (nav === 'method') { methodView(); scrollTo(0, 0); }
     else { await dashboardView(my); scrollTo(0, 0); }
   } catch (e) { if (my === gen) $app.innerHTML = `<div class="card empty">Could not load data (${esc(e.message)}). Is the server running?</div>`; }
@@ -617,7 +791,7 @@ function connect() {
 
 // ---------- sticky offsets follow the real header height (it wraps on narrow screens) ----------
 const setHdr = () => document.documentElement.style.setProperty('--hdr', document.querySelector('.top').offsetHeight + 'px');
-new ResizeObserver(setHdr).observe(document.querySelector('.top')); setHdr();
+new ResizeObserver(() => { setHdr(); movePill(); }).observe(document.querySelector('.top')); setHdr();
 
 // ---------- boot ----------
 (async () => {
