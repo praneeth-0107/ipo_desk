@@ -3,7 +3,7 @@ import cron from 'node-cron';
 import { getDb } from './lib/store.js';
 import { analyze } from './lib/analysis.js';
 import { bus } from './lib/events.js';
-import { fullRefresh, refreshMarket, refreshDocuments, refreshFilings, isRunning, backfillNews } from './lib/refresh.js';
+import { fullRefresh, refreshMarket, refreshDocuments, refreshFilings, refreshListings, isRunning, backfillNews } from './lib/refresh.js';
 import { SOURCE_NAME } from './lib/sources/market.js';
 
 const PORT = +process.env.PORT || 3030;
@@ -32,12 +32,14 @@ function summary(ipo) {
     score: a.score, signal: a.signal, estListing: a.estListing, gainPerLot: a.gainPerLot,
     revenueCagr: a.growth?.revenueCagr ?? null, patMargin: a.growth?.patMargin ?? null,
     docStatus: ipo.document ? (ipo.document.error ? 'error' : 'parsed') : 'pending',
+    doubts: ipo.document?.doubts?.length || 0,
+    listing: ipo.listing || null,
   };
 }
 
 app.get('/api/ipos', (req, res) => {
   const db = getDb();
-  const cutoff = new Date(Date.now() - 21 * 864e5).toISOString().slice(0, 10);
+  const cutoff = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
   const list = Object.values(db.ipos).filter((i) => !i.listDate || i.listDate >= cutoff).map(summary);
   const order = { open: 0, closed: 1, upcoming: 2, listed: 3 };
   list.sort((a, b) => order[a.phase] - order[b.phase] || (a.closeDate || '').localeCompare(b.closeDate || ''));
@@ -62,6 +64,13 @@ app.get('/api/news', (req, res) => {
   res.json({ news: (getDb().news || []).slice(0, limit) });
 });
 
+// GMP vs actual listing for recently listed IPOs
+app.get('/api/listings', (req, res) => {
+  const rows = Object.values(getDb().ipos).filter((i) => i.listing?.price).map((i) => ({ slug: i.slug, name: i.name, logoUrl: i.logoUrl, sector: i.sector, ...i.listing }))
+    .sort((a, b) => (b.listedOn || '').localeCompare(a.listedOn || ''));
+  res.json({ listings: rows });
+});
+
 app.get('/api/status', (req, res) => res.json(getDb().status));
 
 // Live push: browsers keep this open and get every news event and data change as it happens.
@@ -81,7 +90,7 @@ app.get('/api/stream', (req, res) => {
 app.post('/api/refresh', (req, res) => {
   if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return res.status(403).end();
   if (isRunning('market') || isRunning('documents')) return res.json({ started: false, reason: 'already running' });
-  if (req.query.force === '1') refreshFilings().then(() => refreshDocuments({ force: true }));
+  if (req.query.force === '1') refreshFilings().then(refreshListings).then(() => refreshDocuments({ force: true }));
   else fullRefresh();
   res.json({ started: true });
 });
@@ -92,6 +101,7 @@ app.post('/api/refresh', (req, res) => {
 //  - SEBI filings every 30 min; any new DRHP/RHP is downloaded and analysed right away.
 const TZ = { timezone: 'Asia/Kolkata' };
 const marketCycle = async () => { await refreshMarket(); await refreshDocuments(); };
+cron.schedule('20 10,11,12,16 * * 1-5', refreshListings, TZ); // listing day: open, mid-morning, close
 cron.schedule('*/5 9-19 * * 1-6', marketCycle, TZ);
 cron.schedule('*/30 0-8,20-23 * * 1-6', marketCycle, TZ);
 cron.schedule('*/30 * * * 0', marketCycle, TZ);

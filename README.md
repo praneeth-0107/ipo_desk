@@ -17,6 +17,7 @@ The server refreshes on its own, in Indian market time:
 |---|---|
 | IPO list, GMP, subscription | every 5 min Mon–Sat 9am–8pm IST, every 30 min otherwise |
 | SEBI DRHP/RHP filings | every 30 min |
+| Actual listing prices | 10:20, 11:20, 12:20 and 16:20 IST on weekdays |
 | Offer-document analysis | right after either, for anything new or changed (runs in a child process, so the site stays responsive) |
 
 Every refresh is diffed against what was stored. Meaningful changes become **news events**: a new IPO,
@@ -33,6 +34,12 @@ in place. `npm run refresh` runs one cycle from the command line (`-- --force` r
 - **Compare**: tap *+ Compare* on up to three IPOs for a side-by-side table with the best value in each row highlighted.
 - **IPO page**: dates timeline, GMP chart, category-wise subscription, listing-gain calculator,
   score breakdown, DRHP shareholders and financial growth, and that IPO's news.
+- **Today**: sticky notes for what opens, closes, gets allotted or lists today (cards that need attention today get a saffron outline).
+- **GMP vs listing scorecard**: for recent listings, the last GMP before listing day vs the actual listing price and day-one close.
+- **Share card**: a 1080×1080 image of any IPO's key numbers, to download or share.
+- **Check flags**: figures that look mis-read from a DRHP (implausible margins, jumps, names with numbers) are marked "check" instead of shown as fact.
+- **Sector families**: Financials / Industrials / Consumer & services, colour-coded next to each sector name.
+- **Phones**: bottom tab bar, compact header.
 - **Keyboard**: `Ctrl/⌘ K` search everything · `/` filter · `g d` / `g n` / `g p` / `g c` go to a page · `t` theme · `?` help.
 - Light and dark themes (follows your system; toggle with ◐).
 

@@ -261,6 +261,24 @@ function visibleIpos() {
   const cmp = SORTS[S.sort]?.[1];
   return cmp ? [...list].sort(cmp) : list;
 }
+const istDay = (offset = 0) => new Date(Date.now() + 5.5 * 36e5 + offset * 864e5).toISOString().slice(0, 10);
+const weekday = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+// Sectors grouped into three families, each with a validated colour; the sector name is always shown too.
+function family(sector = '') {
+  if (/nbfc|bank|financ|microfin|insur|invit|reit|capital|fintech|broking|amc|lending/i.test(sector)) return ['fin', 'Financials'];
+  if (/infra|construct|chemical|container|defen|manufactur|engineer|steel|metal|power|energy|cement|paper|auto|logistic|warehous|industrial|electric|textile|mining|coal/i.test(sector)) return ['ind', 'Industrials'];
+  return ['con', 'Consumer & services'];
+}
+const sectorTag = (sector) => { const [k, l] = family(sector); return `<span class="sector"><i class="fam ${k}" title="${l}"></i>${esc(sector || 'Mainboard')}</span>`; };
+function urgency(i) {
+  const t = istDay(), tm = istDay(1);
+  if (i.phase === 'open' && i.closeDate === t) return 'closes today';
+  if (i.allotmentDate === t) return 'allotment today';
+  if (i.listDate === t) return 'lists today';
+  if (i.listDate === tm && i.phase !== 'listed') return 'lists tomorrow';
+  if (i.openDate === t) return 'opens today';
+  return '';
+}
 function hottestSlug() {
   const live = S.ipos.filter((i) => i.phase !== 'listed' && ok(i.gmpPercent) && i.gmpPercent > 0);
   return live.sort((a, b) => b.gmpPercent - a.gmpPercent)[0]?.slug;
@@ -269,11 +287,12 @@ function card(i, k) {
   const s = i.subscription || {};
   const fill = ok(s.total) ? Math.min(100, (Math.log10(1 + s.total) / Math.log10(101)) * 100) : 0;
   const prev = S.lastGmp[i.slug], tick = ok(prev) && ok(i.gmp) && prev !== i.gmp ? (i.gmp > prev ? 'tick-up' : 'tick-down') : '';
-  return `<article class="ipo p-${esc(i.phase)}${S.watch.has(i.slug) ? ' watched' : ''}" data-slug="${esc(i.slug)}" tabindex="0" style="animation-delay:${Math.min(k, 12) * 40}ms">
-    <div class="head">${logo(i)}<div class="nm"><b>${esc(i.name)}</b><span>${esc(i.sector || 'Mainboard')}</span></div>${starBtn(i.slug)}</div>
-    ${i.slug === hottestSlug() ? '<span class="hot">hottest! ↘</span>' : ''}
+  const urg = urgency(i);
+  return `<article class="ipo p-${esc(i.phase)}${S.watch.has(i.slug) ? ' watched' : ''}${urg ? ' urgent' : ''}" data-slug="${esc(i.slug)}" tabindex="0" style="animation-delay:${Math.min(k, 12) * 40}ms">
+    <div class="head">${logo(i)}<div class="nm"><b>${esc(i.name)}</b>${sectorTag(i.sector)}</div>${starBtn(i.slug)}</div>
+    ${urg ? `<span class="hot">${esc(urg)}!</span>` : i.slug === hottestSlug() ? '<span class="hot">hottest! ↘</span>' : ''}
     <div class="gm">
-      <div><div class="lab">GMP</div><div class="big ${tone(i.gmp)} ${tick}">${ok(i.gmp) ? inr(i.gmp, 1) : '–'}</div><div class="small ${tone(i.gmpPercent)}" style="font-weight:700">${pct(i.gmpPercent)}${ok(i.estListing) ? `<span class="faint" style="font-weight:500"> · est. ${inr(i.estListing, 0)}</span>` : ''}</div></div>
+      <div><div class="lab">GMP</div><div class="big ${i.gmp === 0 ? 'faint' : tone(i.gmp)} ${tick}">${ok(i.gmp) ? inr(i.gmp, 1) : '–'}</div><div class="small ${i.gmpPercent === 0 ? 'faint' : tone(i.gmpPercent)}" style="font-weight:700">${i.gmpPercent === 0 ? 'no premium' : pct(i.gmpPercent)}${ok(i.estListing) ? `<span class="faint" style="font-weight:500"> · est. ${inr(i.estListing, 0)}</span>` : ''}</div></div>
       ${spark(i.gmpTrend)}
     </div>
     <div class="facts">
@@ -283,8 +302,11 @@ function card(i, k) {
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">${phasePill(i.phase)}${cmpBtn(i.slug)}</div>
     <div class="foot">
-      <div class="subbar"><div class="row"><span>Subscribed <b style="color:var(--ink)">${xx(s.total)}</b>${s.isFinal ? ' · final' : s.day ? ` · day ${s.day}` : ''}</span><span class="cd" data-cd="${esc(i.slug)}">${esc(countdown(i))}</span></div>
-        <div class="track2" title="Overall subscription (log scale, 100x = full)"><span data-w="${fill}%"></span></div></div>
+      ${i.phase === 'upcoming' || !ok(s.total)
+        ? `<div class="subbar"><span class="scribble note-up">${i.openDate ? `bidding opens ${esc(weekday(i.openDate))} ✎` : 'dates to be announced ✎'}</span><div class="cd" data-cd="${esc(i.slug)}">${esc(countdown(i))}</div></div>`
+        : `<div class="subbar"><div class="cd" data-cd="${esc(i.slug)}">${esc(countdown(i))}</div>
+        <div class="row"><span>Subscribed <b style="color:var(--ink)">${xx(s.total)}</b></span><span>${s.isFinal ? 'final' : s.day ? `day ${s.day}` : ''}</span></div>
+        <div class="track2" title="Overall subscription (log scale, 100x = full)"><span data-w="${fill}%"></span></div></div>`}
       ${ring(i.score, i.signal)}
     </div>
   </article>`;
@@ -293,7 +315,7 @@ function tableView(list) {
   const th = (k, l, cls = '') => `<th class="sortable ${cls}" data-sort="${k}">${l}${S.sort === k ? ' <span class="ar">▼</span>' : ''}</th>`;
   return `<div class="card tablewrap"><table><thead><tr><th>Company</th><th>Status</th>${th('closing', 'Dates')}<th class="r">Price</th>${th('size', 'Issue', 'r')}${th('gmp', 'GMP', 'r')}<th>Trend</th>${th('sub', 'Subscribed', 'r')}${th('growth', 'Rev. CAGR', 'r')}${th('score', 'Score')}</tr></thead><tbody>
     ${list.map((i) => `<tr class="link" data-slug="${esc(i.slug)}" tabindex="0">
-      <td><div class="co">${starBtn(i.slug)}${logo(i)}<div><b>${esc(i.name)}</b><span>${esc(i.sector || '')}</span></div></div></td>
+      <td><div class="co">${starBtn(i.slug)}${logo(i)}<div><b>${esc(i.name)}</b>${sectorTag(i.sector)}</div></div></td>
       <td>${phasePill(i.phase)}<div class="cd" data-cd="${esc(i.slug)}">${esc(countdown(i))}</div></td>
       <td class="small num nw">${d8(i.openDate)} – ${d8(i.closeDate)}</td>
       <td class="r num nw">${inr(i.priceMax)}<div class="faint small">lot ${fmt(i.lotSize, 0)}</div></td>
@@ -342,15 +364,15 @@ function heroKpis() {
   const hot = [...live].filter((i) => ok(i.subscription?.total)).sort((a, b) => b.subscription.total - a.subscription.total)[0];
   const money = open.reduce((a, i) => a + (i.issueSizeCr || 0), 0);
   return `
-    <div class="hk"><div class="l">Open for bidding</div><div class="v" data-count="${open.length}">${open.length}</div><div class="s">${live.filter((i) => i.phase === 'upcoming').length} upcoming · ${live.filter((i) => i.phase === 'closed').length} awaiting listing</div></div>
+    <div class="hk"><div class="l">Open for bidding</div><div class="v" data-count="${open.length}">${open.length}</div><div class="s">${live.filter((i) => i.phase === 'upcoming').length} upcoming · ${live.filter((i) => i.phase === 'closed').length} to list</div></div>
     <div class="hk click" data-go="#/ipo/${esc(best?.slug || '')}" title="Open ${esc(best?.name || '')}"><div class="l">Highest GMP ↗</div><div class="v" ${best ? `data-count="${best.gmpPercent}" data-dec="1" data-pre="${best.gmpPercent > 0 ? '+' : ''}" data-suf="%"` : ''}>${best ? pct(best.gmpPercent) : '–'}</div><div class="s">${esc(best?.name || '')}</div></div>
     <div class="hk click" data-go="#/ipo/${esc(hot?.slug || '')}" title="Open ${esc(hot?.name || '')}"><div class="l">Most subscribed ↗</div><div class="v" ${hot ? `data-count="${hot.subscription.total}" data-dec="2" data-suf="x"` : ''}>${hot ? xx(hot.subscription.total) : '–'}</div><div class="s">${esc(hot?.name || '')}</div></div>
-    <div class="hk"><div class="l">Money raised by open IPOs</div><div class="v" data-count="${Math.round(money)}" data-pre="₹" data-suf=" Cr">${cr(money)}</div><div class="s">${S.ipos.filter((i) => i.docStatus === 'parsed').length} offer documents analysed</div></div>`;
+    <div class="hk"><div class="l">Raising now</div><div class="v" data-count="${Math.round(money)}" data-pre="₹" data-suf=" Cr">${cr(money)}</div><div class="s">${S.ipos.filter((i) => i.docStatus === 'parsed').length} DRHPs read</div></div>`;
 }
 async function dashboardView(my) {
-  const [{ ipos, status }, { news }] = await Promise.all([api('/api/ipos'), api('/api/news?limit=60')]);
+  const [{ ipos, status }, { news }, { listings }] = await Promise.all([api('/api/ipos'), api('/api/news?limit=60'), api('/api/listings').catch(() => ({ listings: [] }))]);
   if (my !== gen) return;
-  S.ipos = ipos; S.status = status; S.news = news;
+  S.ipos = ipos; S.status = status; S.news = news; S.listings = listings;
   $app.innerHTML = `
     <section class="hero-band">
       <span class="scribble">updates itself every 5 min ✎</span>
@@ -358,6 +380,7 @@ async function dashboardView(my) {
       <p>Grey-market premium, subscription by investor category, and each company's shareholders and growth read straight from its DRHP — updated automatically as the market moves.</p>
       <div class="hero-kpis" id="kpis">${heroKpis()}</div>
     </section>
+    <section class="today" id="today">${todayStrip()}</section>
     <div class="layout">
       <div>
         <div class="controls" id="controls">
@@ -368,6 +391,7 @@ async function dashboardView(my) {
           <div class="chips" style="flex-basis:100%"></div>
         </div>
         <div id="grid"></div>
+        <div id="scorewrap">${scorecard(S.listings || [])}</div>
       </div>
       <aside class="side"><div class="card"><h2 style="display:flex;justify-content:space-between;align-items:center">Live news <a class="small" href="#/news">All →</a></h2><div class="feed" id="sidefeed">${S.news.slice(0, 25).map((n) => newsItem(n)).join('') || '<p class="muted small">No events yet.</p>'}</div></div></aside>
     </div>`;
@@ -378,6 +402,7 @@ async function dashboardView(my) {
   document.getElementById('kpis').onclick = (e) => { const h = e.target.closest('[data-go]'); if (h) location.hash = h.dataset.go; };
   document.querySelectorAll('#controls .seg button').forEach((b) => (b.onclick = () => { S.view = b.dataset.v; localStorage.setItem('view', S.view); renderControls(); renderGrid(); }));
   renderControls(); renderGrid(); wireNews($app); animateIn(document.getElementById('kpis')); renderTray();
+  document.querySelectorAll('#scorewrap tr[data-slug]').forEach((tr) => (tr.onclick = () => (location.hash = '#/ipo/' + tr.dataset.slug)));
 }
 async function refreshDashboard(slugs) {
   const my = gen;
@@ -385,7 +410,85 @@ async function refreshDashboard(slugs) {
   if (my !== gen || !document.getElementById('grid')) return;
   S.ipos = ipos; S.status = status;
   document.getElementById('kpis').innerHTML = heroKpis();
+  const td = document.getElementById('today'); if (td) td.innerHTML = todayStrip();
   renderControls(); renderGrid(slugs);
+}
+
+
+// ---------- Today strip: what happens today, as notes pinned to the page ----------
+function todayStrip() {
+  const t = istDay(), tm = istDay(1), ev = [];
+  for (const i of S.ipos) {
+    if (i.openDate === t) ev.push([i, 'opens for bidding', 'up']);
+    if (i.closeDate === t && i.phase === 'open') ev.push([i, 'last day to bid', 'warn']);
+    if (i.allotmentDate === t) ev.push([i, 'allotment out', 'info']);
+    if (i.listDate === t) ev.push([i, 'lists today', 'up']);
+    if (i.listDate === tm && i.phase !== 'listed') ev.push([i, 'lists tomorrow', 'info']);
+  }
+  let body;
+  if (ev.length) body = ev.map(([i, what, k], n) => `<a class="sticky ${k}" href="#/ipo/${esc(i.slug)}" style="--tilt:${[-2, 1.5, -1, 2, -1.5][n % 5]}deg"><span class="what">${esc(what)}</span><b>${esc(i.name)}</b><span class="small">${ok(i.gmpPercent) && i.gmpPercent !== 0 ? `GMP ${pct(i.gmpPercent)}` : ok(i.priceMax) ? `₹${fmt(i.priceMin, 0)}–${fmt(i.priceMax, 0)}` : ''}</span></a>`).join('');
+  else {
+    const next = S.ipos.flatMap((i) => [[i.openDate, i, 'opens'], [i.closeDate, i, 'closes'], [i.listDate, i, 'lists']]).filter(([d]) => d && d > t).sort((a, b) => a[0].localeCompare(b[0]))[0];
+    body = `<div class="sticky quiet"><span class="what">quiet day</span><b>${next ? `${esc(next[1].name)} ${next[2]} ${esc(weekday(next[0]))}` : 'Nothing scheduled'}</b><span class="small">we'll post it here the moment anything moves</span></div>`;
+  }
+  return `<div class="today-h"><h2>Today <span class="scribble">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }))}</span></h2></div><div class="stickies">${body}</div>`;
+}
+
+// ---------- GMP vs actual listing scorecard ----------
+function scorecard(rows) {
+  if (!rows.length) return '';
+  const withGmp = rows.filter((r) => ok(r.lastGmp) && ok(r.price) && ok(r.issuePrice));
+  // A positive GMP calls a gain, a negative one a loss, zero a roughly flat listing (within 3%).
+  const called = (r) => { const g = (r.price - r.issuePrice) / r.issuePrice; return r.lastGmp > 0 ? g > 0 : r.lastGmp < 0 ? g < 0 : Math.abs(g) < 0.03; };
+  const hits = withGmp.filter(called).length;
+  const miss = withGmp.length ? withGmp.reduce((a, r) => a + Math.abs(r.price - r.impliedPrice) / r.issuePrice, 0) / withGmp.length * 100 : null;
+  return `<div class="card section" id="scorecard"><h2 style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">How GMP called recent listings
+      ${withGmp.length ? `<span class="scribble">right direction ${hits} of ${withGmp.length} · off by ${fmt(miss, 1)}% on average</span>` : ''}</h2>
+    <div class="tablewrap" style="padding:0"><table class="num"><thead><tr><th>IPO</th><th>Listed</th><th class="r">Issue</th><th class="r">Last GMP</th><th class="r">GMP said</th><th class="r">Listed at</th><th class="r">Gap</th><th class="r">Day-1 close</th></tr></thead><tbody>
+    ${rows.map((r) => { const gap = ok(r.impliedPrice) ? r.price - r.impliedPrice : null; return `<tr class="link" data-slug="${esc(r.slug)}"><td><div class="co">${logo(r)}<b>${esc(r.name)}</b></div></td><td class="small nw">${esc(d8(r.listedOn))}</td><td class="r">${inr(r.issuePrice)}</td><td class="r ${tone(r.lastGmp)}">${ok(r.lastGmp) ? inr(r.lastGmp, 1) : '–'}</td><td class="r">${inr(r.impliedPrice, 1)}</td><td class="r"><b>${inr(r.price, 1)}</b> <span class="small ${tone(r.gainPct)}">${pct(r.gainPct)}</span></td><td class="r ${tone(gap)}">${ok(gap) ? (gap > 0 ? '+' : '−') + inr(Math.abs(gap), 1) : '–'}</td><td class="r">${inr(r.close, 1)}</td></tr>`; }).join('')}
+    </tbody></table></div><p class="note">"GMP said" = issue price + the last grey-market premium recorded before listing day. GMP is unofficial; this shows how well it has tracked reality.</p></div>`;
+}
+
+// ---------- shareable image card ----------
+async function shareCard(ipo) {
+  await document.fonts.ready;
+  const W = 1080, H = 1080, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#f7f2e8'; x.fillRect(0, 0, W, H);
+  x.fillStyle = 'rgba(28,31,38,.07)'; for (let i = 20; i < W; i += 30) for (let j = 20; j < H; j += 30) { x.beginPath(); x.arc(i, j, 1.6, 0, 7); x.fill(); }
+  const rr = (X, Y, w, h, r) => { x.beginPath(); x.roundRect(X, Y, w, h, r); };
+  x.fillStyle = '#f2b134'; rr(76, 96, 940, 860, 36); x.fill();
+  x.fillStyle = '#173f3a'; rr(60, 80, 940, 860, 36); x.fill();
+  x.strokeStyle = 'rgba(245,239,226,.07)'; x.lineWidth = 1;
+  for (let i = 60; i < 1000; i += 36) { x.beginPath(); x.moveTo(i, 80); x.lineTo(i, 940); x.stroke(); }
+  for (let j = 80; j < 940; j += 36) { x.beginPath(); x.moveTo(60, j); x.lineTo(1000, j); x.stroke(); }
+  const T = (txt, X, Y, font, col, align = 'left') => { x.font = font; x.fillStyle = col; x.textAlign = align; x.fillText(txt, X, Y); };
+  T('IPO Desk', 110, 160, '40px "DM Serif Display", serif', '#f5efe2');
+  T(new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }), 950, 160, '700 26px Manrope, sans-serif', 'rgba(245,239,226,.7)', 'right');
+  let name = `${ipo.name} IPO`, fs = 78; x.font = `${fs}px "DM Serif Display", serif`; while (x.measureText(name).width > 840 && fs > 40) x.font = `${(fs -= 4)}px "DM Serif Display", serif`;
+  T(name, 110, 290, `${fs}px "DM Serif Display", serif`, '#f5efe2');
+  T(`${ipo.sector || 'Mainboard'} · ₹${fmt(ipo.priceMin, 0)}–${fmt(ipo.priceMax, 0)} · lot ${fmt(ipo.lotSize, 0)}`, 110, 345, '600 30px Manrope, sans-serif', 'rgba(245,239,226,.8)');
+  const a = ipo.analysis, sub = ipo.subscription || {};
+  const box = (X, label, val, sub2, col) => {
+    x.strokeStyle = 'rgba(245,239,226,.3)'; x.setLineDash([8, 8]); x.lineWidth = 2; rr(X, 410, 260, 230, 22); x.stroke(); x.setLineDash([]);
+    T(label, X + 28, 465, '700 26px Manrope, sans-serif', 'rgba(245,239,226,.75)');
+    T(val, X + 28, 560, '72px "DM Serif Display", serif', col);
+    T(sub2, X + 28, 610, '600 24px Manrope, sans-serif', 'rgba(245,239,226,.8)');
+  };
+  box(110, 'GMP', ok(ipo.gmp) ? `₹${fmt(ipo.gmp, 1)}` : '–', ok(ipo.gmpPercent) ? `${pct(ipo.gmpPercent)} · est. ₹${fmt(a.estListing, 0)}` : '', ipo.gmp > 0 ? '#6fe0a2' : '#f5efe2');
+  box(400, 'Subscribed', ok(sub.total) ? `${fmt(sub.total, 2)}x` : '–', sub.isFinal ? 'final' : sub.day ? `day ${sub.day}` : 'not open yet', '#f5efe2');
+  box(690, 'Score', ok(a.score) ? `${a.score}` : '–', a.signal || '', '#f2b134');
+  T(`Bidding ${d8(ipo.openDate)} – ${d8(ipo.closeDate)} · lists ${d8(ipo.listDate)}`, 110, 720, '700 30px Manrope, sans-serif', '#f5efe2');
+  const g = a.growth;
+  if (g?.revenueCagr != null) T(`Revenue CAGR ${pct(g.revenueCagr)}${g.patMargin != null ? ` · PAT margin ${pct(g.patMargin, false)}` : ''} (from the ${ipo.document?.docType || 'DRHP'})`, 110, 775, '600 26px Manrope, sans-serif', 'rgba(245,239,226,.8)');
+  x.save(); x.translate(700, 880); x.rotate(-0.05); T('GMP is unofficial — not advice ✎', 0, 0, '700 34px Kalam, cursive', '#f2b134', 'center'); x.restore();
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  const file = new File([blob], `${ipo.slug}.png`, { type: 'image/png' });
+  const url = URL.createObjectURL(blob);
+  document.getElementById('overlay').innerHTML = `<div class="overlay" id="ovbg"><div class="shortcuts" style="width:min(560px,92vw)"><h2>Share card</h2><img src="${url}" alt="Share card for ${esc(ipo.name)}" style="width:100%;border-radius:14px;border:1.5px solid var(--line)">
+    <div style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">${navigator.canShare?.({ files: [file] }) ? '<button class="btn" id="shnative">Share…</button>' : ''}<a class="btn primary" href="${url}" download="${esc(ipo.slug)}.png">Download PNG</a></div></div></div>`;
+  document.getElementById('ovbg').onclick = (e) => { if (e.target.id === 'ovbg') closeOverlay(); };
+  document.getElementById('shnative')?.addEventListener('click', () => navigator.share({ files: [file], title: `${ipo.name} IPO`, text: `${ipo.name} IPO — GMP ${pct(ipo.gmpPercent)}, subscribed ${xx(sub.total)}` }).catch(() => {}));
 }
 
 // ======================================================================
@@ -448,6 +551,8 @@ async function detailView(slug, my, keepScroll = false) {
   if (ok(lastHist?.bnii)) cats.splice(2, 0, ['bNII (>₹10L)', lastHist.bnii], ['sNII (₹2–10L)', lastHist.snii]);
   const fin = doc.financials?.periods || [];
   const holders = doc.shareholders?.holders || [];
+  const doubtBox = (field) => { const d = (doc.doubts || []).filter((x) => x.field === field); return d.length ? `<div class="doubts"><b>check this ✎</b> Some figures look mis-read from the document: ${d.map((x) => esc(x.note)).join('; ')}. Verify against the PDF before relying on them.</div>` : ''; };
+  const flag = (field) => ((doc.doubts || []).some((x) => x.field === field) ? ' <span class="checkflag" title="Some values may be mis-read">check ✎</span>' : '');
   const allG = (ipo.gmpHistory || []).map((h) => ({ t: Date.parse(h.t), v: h.gmp, pct: h.pct }));
   const cut = { all: 0, '7d': Date.now() - 7 * 864e5, '48h': Date.now() - 2 * 864e5 }[S.gmpRange];
   const gpts = allG.filter((p) => p.t >= cut);
@@ -456,7 +561,7 @@ async function detailView(slug, my, keepScroll = false) {
   $app.innerHTML = `
     <a class="back" href="#/">← All IPOs</a>
     <section class="hero-band anchor" id="overview">
-      <div class="dhero">${logo(ipo)}<div class="meta"><h1 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${esc(ipo.name)} IPO ${starBtn(ipo.slug)} ${cmpBtn(ipo.slug)}</h1>
+      <div class="dhero">${logo(ipo)}<div class="meta"><h1 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${esc(ipo.name)} IPO ${starBtn(ipo.slug)} ${cmpBtn(ipo.slug)} <button class="cmp" id="sharebtn" title="Make a shareable image">⇪ Share card</button></h1>
         <div class="row">${phasePill(ipo.phase)}<span>${esc(ipo.sector || '')}</span><span>·</span><span>${inr(ipo.priceMin)}–${inr(ipo.priceMax)}</span><span>·</span><span>lot ${fmt(ipo.lotSize, 0)}</span><span>·</span><span>${cr(ipo.issueSizeCr)}</span></div></div>
         <div style="display:flex;gap:12px;align-items:center;position:relative;z-index:1">${ring(a.score, a.signal, 96)}<div><div class="small" style="opacity:.8">IPO Desk score</div><div style="font-weight:800;font-size:18px">${esc(a.signal)}</div><div class="small" style="opacity:.8">${a.coverage}% of factors</div></div></div></div>
       <div class="timeline">${steps.map(([l, d], i) => `<div class="${d && d <= now ? 'done' : ''} ${i === nowIdx ? 'now' : ''}"><b>${d8(d)}</b>${l}</div>`).join('')}</div>
@@ -468,6 +573,7 @@ async function detailView(slug, my, keepScroll = false) {
       <div class="kpi"><div class="l">Est. listing price</div><div class="v">${inr(a.estListing, 1)}</div><div class="s">upper band + GMP</div></div>
       <div class="kpi"><div class="l">GMP gain per lot</div><div class="v ${tone(a.gainPerLot)}">${inr(a.gainPerLot)}</div><div class="s">min. investment ${inr(a.minInvestment)}</div></div>
       <div class="kpi"><div class="l">Subscribed</div><div class="v">${xx(sub.total)}</div><div class="s">${sub.isFinal ? 'final' : sub.day ? 'day ' + sub.day + ' · live' : 'not open yet'}</div></div>
+      ${ipo.listing?.price ? `<div class="kpi"><div class="l">Listed at</div><div class="v ${tone(ipo.listing.gainPct)}">${inr(ipo.listing.price, 1)}</div><div class="s"><span class="${tone(ipo.listing.gainPct)}">${pct(ipo.listing.gainPct)}</span>${ok(ipo.listing.impliedPrice) ? ` · GMP said ${inr(ipo.listing.impliedPrice, 1)}` : ''}</div></div>` : ''}
       <div class="kpi"><div class="l">Countdown</div><div class="v" style="font-size:17px" data-cd="${esc(ipo.slug)}">${esc(countdown({ ...ipo }) || '–')}</div><div class="s">IST</div></div>
     </div>
 
@@ -494,7 +600,7 @@ async function detailView(slug, my, keepScroll = false) {
         ${a.reasons.length ? a.reasons.map((r) => { const p = a.parts.find((q) => q.name === r.name); return `<div class="reason"><span class="ic ${r.tone}" aria-label="${r.tone}">${r.tone === 'good' ? '✓' : r.tone === 'bad' ? '!' : '–'}</span><div style="flex:1"><div style="display:flex;justify-content:space-between"><b>${esc(r.name)}</b><span class="muted small">${p.score}/100 · weight ${p.weight}</span></div><div class="small muted">${esc(r.note)}</div><div class="meter"><span data-w="${p.score}%"></span></div></div></div>`; }).join('') : '<p class="muted">Not enough data yet.</p>'}
         <p class="note">Weights: GMP 25 · subscription 25 · growth 20 · profitability 15 · valuation 10 · issue structure 5. Missing factors are skipped and the rest re-weighted. A signal, not a recommendation.</p>
       </div>
-      <div class="card anchor" id="holders"><h2>Top shareholders <span class="muted small">(${esc(doc.docType || 'offer document')})</span></h2>
+      <div class="card anchor" id="holders"><h2>Top shareholders <span class="muted small">(${esc(doc.docType || 'offer document')})</span>${flag('shareholders')}</h2>${doubtBox('shareholders')}
         ${holders.length ? hbars(holders.slice(0, 12).map((h) => ({ label: h.name, v: h.pct, extra: `${fmt(h.shares, 0)} shares` })), { unit: (v) => fmt(v, 2) + '%', max: Math.min(100, niceMax(holders[0].pct)) })
           + `<p class="note">Holders of ≥1% of pre-offer equity${doc.shareholders?.page ? ` · page ${doc.shareholders.page}` : ''}.</p>`
           : `<p class="muted">${doc.error ? 'Could not read the offer document: ' + esc(doc.error) : ipo.document ? 'Shareholder table not found in this document.' : 'Offer document is queued for automatic analysis.'}</p>`}
@@ -503,7 +609,8 @@ async function detailView(slug, my, keepScroll = false) {
       </div>
     </div>
 
-    <div class="card section anchor" id="financials"><h2 style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">Financial growth <span class="muted small" style="font-weight:500">restated, ₹ crore${doc.financials?.pages ? ` · ${esc(doc.docType)} p.${doc.financials.pages.join(', ')}` : ''}</span></h2>
+    <div class="card section anchor" id="financials"><h2 style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span>Financial growth${flag('financials')}</span> <span class="muted small" style="font-weight:500">restated, ₹ crore${doc.financials?.pages ? ` · ${esc(doc.docType)} p.${doc.financials.pages.join(', ')}` : ''}</span></h2>
+      ${doubtBox('financials')}
       ${fin.length ? `
         <div class="kpis">
           <div class="kpi"><div class="l">Revenue CAGR</div><div class="v ${tone(g?.revenueCagr)}">${pct(g?.revenueCagr)}</div><div class="s">${esc(g?.from || '')} → ${esc(g?.to || '')}</div></div>
@@ -555,6 +662,7 @@ async function detailView(slug, my, keepScroll = false) {
   document.querySelectorAll('#grange button').forEach((b) => (b.onclick = () => { S.gmpRange = b.dataset.v; rerenderDetail(slug); }));
   document.querySelectorAll('#finm button').forEach((b) => (b.onclick = () => { S.fin = b.dataset.v; document.querySelectorAll('#finm button').forEach((x) => x.classList.toggle('on', x === b)); document.getElementById('finchart').innerHTML = finChart(fin); wireTips(document.getElementById('finchart')); }));
   wireCalc(ipo); wireTips($app); wireNews($app); animateIn($app);
+  document.getElementById('sharebtn').onclick = () => shareCard(ipo);
   if (keepScroll) scrollTo({ top: y }); else scrollTo(0, 0);
 }
 const rerenderDetail = (slug) => detailView(slug, gen, true).catch(() => {});
@@ -596,7 +704,7 @@ async function pipelineView(my) {
     const g = f.growth, h = f.document?.shareholders?.holders || [];
     return `<tr>
       <td class="small num nw">${esc(d8(f.date))}</td><td><b>${esc(f.company)}</b></td>
-      <td class="small"><a href="${esc(f.page)}" target="_blank" rel="noopener">${esc(f.docType || 'filing')}</a>${f.document?.error ? ' <span class="down">· unreadable</span>' : f.document ? ' <span class="up">· analysed</span>' : /addendum|corrigendum/i.test(f.docType) ? '' : ' <span class="faint">· queued</span>'}</td>
+      <td class="small"><a href="${esc(f.page)}" target="_blank" rel="noopener">${esc(f.docType || 'filing')}</a>${f.document?.error ? ' <span class="down">· unreadable</span>' : f.document?.doubts?.length ? ` <span class="checkflag" title="${esc(f.document.doubts.map((x) => x.note).join('; '))}">check ✎</span>` : f.document ? ' <span class="up">· analysed</span>' : /addendum|corrigendum/i.test(f.docType) ? '' : ' <span class="faint">· queued</span>'}</td>
       <td class="r num">${g ? cr(g.latestRevenue) : '–'}</td><td class="r num ${tone(g?.revenueCagr)}">${pct(g?.revenueCagr)}</td><td class="r num ${tone(g?.patCagr)}">${pct(g?.patCagr)}</td><td class="r num">${pct(g?.patMargin, false)}</td>
       <td class="small">${h.slice(0, 3).map((s) => `${esc(s.name)} <span class="faint">${fmt(s.pct, 1)}%</span>`).join('<br>') || '<span class="faint">–</span>'}</td></tr>`;
   }).join('');
@@ -749,6 +857,7 @@ async function route() {
   const h = location.hash || '#/';
   const nav = h.startsWith('#/pipeline') ? 'pipeline' : h.startsWith('#/method') ? 'method' : h.startsWith('#/news') ? 'news' : h.startsWith('#/compare') ? 'compare' : 'list';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === nav));
+  document.body.dataset.page = h.startsWith('#/ipo/') ? 'ipo' : nav;
   movePill(); closeOverlay(); renderTray();
   try {
     if (h.startsWith('#/ipo/')) await detailView(decodeURIComponent(h.slice(6)), my);
