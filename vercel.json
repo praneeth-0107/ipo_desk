@@ -1,5 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "",
+  "outputDirectory": "public",
+  "git": { "deploymentEnabled": { "data": false } },
   "rewrites": [
     { "source": "/api/ipos/:slug", "destination": "https://raw.githubusercontent.com/praneeth-0107/ipo_desk/data/api/ipos/:slug.json" },
     { "source": "/api/:name", "destination": "https://raw.githubusercontent.com/praneeth-0107/ipo_desk/data/api/:name.json" }
