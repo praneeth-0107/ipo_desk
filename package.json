@@ -1,0 +1,17 @@
+{
+  "name": "ipo-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Indian mainboard IPO tracker: GMP, subscription, DRHP-derived shareholders and financial growth",
+  "scripts": {
+    "start": "node server.js",
+    "refresh": "node scripts/refresh.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "express": "^4.22.3",
+    "node-cron": "^3.0.3",
+    "pdfjs-dist": "^4.10.38"
+  }
+}

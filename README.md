@@ -1,0 +1,59 @@
+# IPO Desk
+
+Self-updating tracker for Indian **mainboard** IPOs: grey-market premium (with history), category-wise
+subscription, a transparent rule-based score, and shareholders + financial growth read automatically from
+each company's DRHP/RHP. A DRHP pipeline view reads new SEBI filings too.
+
+## Run
+
+```
+npm install
+npm start          # http://localhost:3030
+```
+
+The server refreshes on its own, in Indian market time:
+
+| What | When |
+|---|---|
+| IPO list, GMP, subscription | every 5 min Mon–Sat 9am–8pm IST, every 30 min otherwise |
+| SEBI DRHP/RHP filings | every 30 min |
+| Offer-document analysis | right after either, for anything new or changed (runs in a child process, so the site stays responsive) |
+
+Every refresh is diffed against what was stored. Meaningful changes become **news events**: a new IPO,
+a price band or dates, opening or closing, GMP moves of 1% of the price or more, subscription updates,
+new SEBI filings and finished DRHP analyses. Browsers hold a live connection (`/api/stream`, server-sent
+events), so news appears instantly as a toast, in the ticker and in the feed, and the open page updates
+in place. `npm run refresh` runs one cycle from the command line (`-- --force` re-parses all documents).
+
+## Data sources
+
+| Data | Source |
+|---|---|
+| IPO list, dates, price band, lot, GMP, subscription, DRHP/RHP links | ipogyani.com public IPO pages (robots.txt allows them; a 10 s crawl delay is honoured) |
+| Offer documents not linked there, and the DRHP pipeline | sebi.gov.in public-issue filings |
+| Shareholders, promoters, objects, restated financials | parsed from the DRHP/RHP PDF itself (`lib/drhp.js`) |
+
+NSE's own APIs block automated clients, so exchange data is not fetched directly. Check the market
+source's terms before publishing this beyond personal use.
+
+## Optional: Claude extraction
+
+When the parser can't find a table (unusual layouts), Claude can extract it from the relevant pages:
+
+```
+ant auth login        # or set ANTHROPIC_API_KEY
+set DRHP_AI=1         # PowerShell: $env:DRHP_AI = "1"
+```
+
+`DRHP_AI_ALWAYS=1` runs it on every document. Uses `claude-opus-5-5`.
+
+## Layout
+
+- `server.js` — Express API + cron schedule
+- `lib/sources/market.js`, `lib/sources/sebi.js` — fetchers
+- `lib/drhp.js`, `lib/pdftext.js` — PDF text extraction and parsing
+- `lib/analysis.js` — growth metrics and score
+- `public/` — the web UI
+- `data/` — JSON store and parsed document text (git-ignored)
+
+GMP is unofficial and unregulated. Scores are signals computed from public data, not investment advice.
