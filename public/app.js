@@ -85,7 +85,7 @@ function wireTips(root) {
 }
 
 // ---------- small components ----------
-const SIG_COLOR = { Strong: 'var(--up)', Positive: 'var(--brand)', Neutral: 'var(--amber)', Weak: 'var(--down)' };
+const SIG_COLOR = { Strong: 'var(--up)', Positive: 'var(--brand-ink)', Neutral: 'var(--saffron)', Weak: 'var(--down)' };
 function ring(score, sig, size = 46) {
   if (!ok(score)) return `<div class="ring${size > 60 ? ' lg' : ''}"><b class="faint">–</b></div>`;
   const r = size / 2 - 5, c = 2 * Math.PI * r;
@@ -126,7 +126,7 @@ function spark(vals) {
   const pts = v.map((n, i) => [(i / (v.length - 1)) * (W - 4) + 2, H - 3 - ((n - mn) / (mx - mn || 1)) * (H - 8)]);
   const d = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
   const last = pts[pts.length - 1];
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="a" d="${d}L${last[0]},${H}L2,${H}Z"/><path class="l" d="${d}"/><circle cx="${last[0]}" cy="${last[1]}" r="2.5" fill="var(--brand)"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="a" d="${d}L${last[0]},${H}L2,${H}Z"/><path class="l" d="${d}"/><circle cx="${last[0]}" cy="${last[1]}" r="2.5" fill="var(--chart)"/></svg>`;
 }
 
 // ---------- charts (single series per chart, one hue) ----------
@@ -170,7 +170,7 @@ function lineChart(points, { h = 220, unit = (v) => fmt(v), sub = () => '' } = {
   const lo0 = Math.min(0, ...vs), hi = niceMax(Math.max(...vs, 1)), lo = lo0 < 0 ? -niceMax(-lo0) : 0;
   const X = (t) => pad.l + ((t - t0) / (t1 - t0 || 1)) * (W - pad.l - pad.r);
   const Y = (v) => pad.t + ((hi - v) / (hi - lo)) * (h - pad.t - pad.b);
-  let s = `<svg class="chart" id="${id}" viewBox="0 0 ${W} ${h}" role="img"><defs><linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--brand)" stop-opacity=".30"/><stop offset="1" stop-color="var(--brand)" stop-opacity="0"/></linearGradient></defs>`;
+  let s = `<svg class="chart" id="${id}" viewBox="0 0 ${W} ${h}" role="img"><defs><linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--chart)" stop-opacity=".22"/><stop offset="1" stop-color="var(--chart)" stop-opacity="0"/></linearGradient></defs>`;
   for (let k = 0; k <= 4; k++) { const v = lo + ((hi - lo) * k) / 4; s += `<line class="gl" x1="${pad.l}" x2="${W - pad.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${pad.l - 7}" y="${Y(v) + 4}" text-anchor="end">${esc(fmt(v, 1))}</text>`; }
   s += `<line class="base" x1="${pad.l}" x2="${W - pad.r}" y1="${Y(0)}" y2="${Y(0)}"/>`;
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join('');
@@ -261,12 +261,17 @@ function visibleIpos() {
   const cmp = SORTS[S.sort]?.[1];
   return cmp ? [...list].sort(cmp) : list;
 }
+function hottestSlug() {
+  const live = S.ipos.filter((i) => i.phase !== 'listed' && ok(i.gmpPercent) && i.gmpPercent > 0);
+  return live.sort((a, b) => b.gmpPercent - a.gmpPercent)[0]?.slug;
+}
 function card(i, k) {
   const s = i.subscription || {};
   const fill = ok(s.total) ? Math.min(100, (Math.log10(1 + s.total) / Math.log10(101)) * 100) : 0;
   const prev = S.lastGmp[i.slug], tick = ok(prev) && ok(i.gmp) && prev !== i.gmp ? (i.gmp > prev ? 'tick-up' : 'tick-down') : '';
   return `<article class="ipo p-${esc(i.phase)}${S.watch.has(i.slug) ? ' watched' : ''}" data-slug="${esc(i.slug)}" tabindex="0" style="animation-delay:${Math.min(k, 12) * 40}ms">
     <div class="head">${logo(i)}<div class="nm"><b>${esc(i.name)}</b><span>${esc(i.sector || 'Mainboard')}</span></div>${starBtn(i.slug)}</div>
+    ${i.slug === hottestSlug() ? '<span class="hot">hottest! ↘</span>' : ''}
     <div class="gm">
       <div><div class="lab">GMP</div><div class="big ${tone(i.gmp)} ${tick}">${ok(i.gmp) ? inr(i.gmp, 1) : '–'}</div><div class="small ${tone(i.gmpPercent)}" style="font-weight:700">${pct(i.gmpPercent)}${ok(i.estListing) ? `<span class="faint" style="font-weight:500"> · est. ${inr(i.estListing, 0)}</span>` : ''}</div></div>
       ${spark(i.gmpTrend)}
@@ -308,14 +313,12 @@ function renderGrid(flash = []) {
   el.querySelectorAll('[data-slug]').forEach((c) => { const go = () => (location.hash = '#/ipo/' + c.dataset.slug); c.onclick = go; c.onkeydown = (e) => e.key === 'Enter' && go(); });
   el.querySelectorAll('th[data-sort]').forEach((h) => (h.onclick = () => { S.sort = h.dataset.sort; localStorage.setItem('sort', S.sort); renderControls(); renderGrid(); }));
   for (const s of flash) el.querySelector(`[data-slug="${CSS.escape(s)}"]`)?.classList.add('flash');
-  // 3D tilt + spotlight that follows the pointer
+  // a warm spotlight that follows the pointer
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) el.querySelectorAll('.ipo').forEach((c) => {
     c.addEventListener('pointermove', (e) => {
       const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
       c.style.setProperty('--mx', `${x * 100}%`); c.style.setProperty('--my', `${y * 100}%`);
-      c.style.setProperty('--rx', `${(0.5 - y) * 7}deg`); c.style.setProperty('--ry', `${(x - 0.5) * 9}deg`);
     });
-    c.addEventListener('pointerleave', () => { c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); });
   });
   for (const i of S.ipos) S.lastGmp[i.slug] = i.gmp;
   animateIn(el);
@@ -350,7 +353,8 @@ async function dashboardView(my) {
   S.ipos = ipos; S.status = status; S.news = news;
   $app.innerHTML = `
     <section class="hero-band">
-      <h1>Every mainboard IPO, live.</h1>
+      <span class="scribble">updates itself every 5 min ✎</span>
+      <h1>Every mainboard IPO, <em>live.</em></h1>
       <p>Grey-market premium, subscription by investor category, and each company's shareholders and growth read straight from its DRHP — updated automatically as the market moves.</p>
       <div class="hero-kpis" id="kpis">${heroKpis()}</div>
     </section>
@@ -573,7 +577,7 @@ async function newsView(my) {
   const { news } = await api('/api/news?limit=400');
   if (my !== gen) return;
   S.news = news; S.unread = 0; setBadge();
-  $app.innerHTML = `<h1>IPO news</h1>
+  $app.innerHTML = `<h1>IPO <em>news</em></h1>
     <p class="muted">Generated automatically from what the tracker sees: new IPOs, price bands, open/close, GMP moves, subscription updates, new SEBI filings and DRHP analysis. New items appear here instantly.</p>
     <div class="chips section" id="ntypes">${NEWS_TYPES.map(([k, l]) => `<button class="chip ${S.newsType === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
     <div class="card section"><div class="feed" id="newsfeed">${newsList()}</div></div>`;
@@ -596,7 +600,7 @@ async function pipelineView(my) {
       <td class="r num">${g ? cr(g.latestRevenue) : '–'}</td><td class="r num ${tone(g?.revenueCagr)}">${pct(g?.revenueCagr)}</td><td class="r num ${tone(g?.patCagr)}">${pct(g?.patCagr)}</td><td class="r num">${pct(g?.patMargin, false)}</td>
       <td class="small">${h.slice(0, 3).map((s) => `${esc(s.name)} <span class="faint">${fmt(s.pct, 1)}%</span>`).join('<br>') || '<span class="faint">–</span>'}</td></tr>`;
   }).join('');
-  $app.innerHTML = `<h1>DRHP pipeline</h1>
+  $app.innerHTML = `<h1>DRHP <em>pipeline</em></h1>
     <p class="muted">Offer documents filed with SEBI by companies heading to the mainboard. Checked every 30 minutes; each new DRHP is downloaded and analysed automatically, and announced in the news feed.</p>
     <div class="controls section"><div class="search"><input id="pq" type="search" placeholder="Search company…" aria-label="Search filings"></div></div>
     <div class="card tablewrap">${filings.length ? `<table><thead><tr><th>Filed</th><th>Company</th><th>Document</th><th class="r">Latest revenue</th><th class="r">Rev. CAGR</th><th class="r">PAT CAGR</th><th class="r">PAT margin</th><th>Largest shareholders</th></tr></thead><tbody id="prow">${rows()}</tbody></table>` : '<div class="empty">No filings loaded yet.</div>'}</div>`;
@@ -605,7 +609,7 @@ async function pipelineView(my) {
 }
 
 function methodView() {
-  $app.innerHTML = `<h1>How it works</h1><div class="grid g2 section">
+  $app.innerHTML = `<h1>How it <em>works</em></h1><div class="grid g2 section">
     <div class="card small"><h2>Always up to date</h2><ol style="padding-left:18px;line-height:1.7">
       <li><b>Every 5 minutes during bidding hours</b> (Mon–Sat 9am–8pm IST, every 30 min otherwise) the server checks every live, upcoming and recently closed IPO and keeps mainboard issues only.</li>
       <li>Each refresh is compared with what was stored. New IPOs, price bands, dates, opening/closing, GMP moves and subscription updates become <b>news events</b>.</li>
